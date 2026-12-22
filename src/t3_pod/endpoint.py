@@ -56,22 +56,18 @@ class Endpoint:
         return None
 
     def connect(self, port: int = 3773):
+        # The read-only image mount, not the agent's system.
+        return self.stream(*SOCAT, "-", f"TCP:127.0.0.1:{port}")
+
+    def stream(self, *command: str):
+        """Connect to one command's stdin and stdout in this lifetime."""
         if self.changed():
             raise ConnectionRefusedError
         client, peer = socket.socketpair()
         try:
             with peer:
                 proc = subprocess.Popen(
-                    [
-                        "podman",
-                        "exec",
-                        "-i",
-                        self.cid,
-                        # The read-only image mount, not the agent's system.
-                        *SOCAT,
-                        "-",
-                        f"TCP:127.0.0.1:{port}",
-                    ],
+                    ["podman", "exec", "-i", self.cid, *command],
                     stdin=peer.fileno(),
                     stdout=peer.fileno(),
                     stderr=subprocess.DEVNULL,
