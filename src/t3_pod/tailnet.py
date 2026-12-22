@@ -4,6 +4,7 @@ import contextlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -146,9 +147,19 @@ def session(state: Path, name: str, grants: list[str]):
     ]
     try:
         with subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            # Do not hold the launching terminal's stderr open after desktop
+            # startup. Pass Podman's pull progress and errors on until ready.
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
         ) as child:
-            if not child.stdout or child.stdout.readline() != b"ready\n":
+            assert child.stdout
+            for line in child.stdout:
+                if line == b"ready\n":
+                    break
+                print(line.decode(errors="replace"), end="", file=sys.stderr)
+            else:
                 raise ValueError("Tailscale container failed to start")
             node = Tailnet(record.read_text().strip(), grants)
             node.up(name)

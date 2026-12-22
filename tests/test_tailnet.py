@@ -99,7 +99,7 @@ def test_lifetime(tmp_path: Path):
             assert not record.exists()
             record.write_text(CID)
             child = MagicMock()
-            child.__enter__.return_value.stdout.readline.return_value = b"ready\n"
+            child.__enter__.return_value.stdout = [b"pulling\n", b"ready\n"]
             return child
 
         start.side_effect = launch
@@ -112,6 +112,7 @@ def test_lifetime(tmp_path: Path):
         assert not record.exists()
         identity = tmp_path / "tailscale"
         assert identity.stat().st_mode & 0o777 == 0o700
+        assert start.call_args.kwargs["stderr"] == subprocess.STDOUT
         command = start.call_args.args[0]
         assert {
             "--rm",
@@ -183,6 +184,10 @@ def test_attached_window(
     project.mkdir()
     space = runtime.Workspace(project)
     grants = space.state / CID
+    # A crashed session left its grant directory against the kept ID.
+    space.record.write_text(CID)
+    grants.mkdir()
+    (grants / "stale.grant").touch()
     space.tailnet = [DEFAULT, CUSTOM]
     upstream, peer = socket.socketpair()
 
@@ -226,6 +231,7 @@ def test_attached_window(
             patch.object(window, "find_browser", return_value="chromium"),
             patch.object(window.Confined, "run", run),
         ):
+            assert not (grants / "stale.grant").exists()
             start.assert_called_once_with(space.state, space.pod_name, space.tailnet)
             assert cli.open_window(space) == 0
             dial.assert_called_once_with(CUSTOM)

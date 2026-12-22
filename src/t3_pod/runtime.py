@@ -688,6 +688,12 @@ class Workspace:
                 raise ValueError(
                     "Session running. Use shell, window, verify or stop."
                 ) from None
+            # A crash can leave the kept ID's grant directory behind. Never
+            # carry grants over or let stale sockets block the new session.
+            if self.record.exists():
+                stale = self.record.read_text()
+                if re.fullmatch("[a-f0-9]{64}", stale):
+                    shutil.rmtree(self.state / stale, ignore_errors=True)
             # A kept container binds the same path at every start. The state
             # directory can be on NFS, which keep-id bind sources cannot reach.
             bridge = self.bridge
