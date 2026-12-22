@@ -9,9 +9,8 @@ from typing import Any, cast
 
 from .endpoint import Endpoint
 
-# docker.io/tailscale/tailscale:v1.98.4 (multi-platform index)
 IMAGE = (
-    "docker.io/tailscale/tailscale@sha256:"
+    "docker.io/tailscale/tailscale:v1.98.4@sha256:"
     "25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0"
 )
 CLI = ("tailscale", "--socket=/tmp/tailscaled.sock")
@@ -129,6 +128,7 @@ def session(state: Path, name: str, hosts: list[str]):
         "-i",
         "--cidfile",
         str(record),
+        "--network=private",
         "--cap-drop=all",
         "--security-opt=no-new-privileges",
         "--read-only",

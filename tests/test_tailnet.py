@@ -111,6 +111,7 @@ def test_lifetime(tmp_path: Path):
         assert {
             "--rm",
             "-i",
+            "--network=private",
             "--cap-drop=all",
             "--security-opt=no-new-privileges",
             "--read-only",
@@ -167,19 +168,18 @@ def test_attached_window(
 ):
     import socket
     import tempfile
+    from contextlib import nullcontext
 
-    from t3_pod import cli, proxy, runtime, window
+    from t3_pod import cli, control, runtime, window
 
     monkeypatch.setattr(runtime, "STATE", tmp_path / "state")
     project = tmp_path / "repo"
     project.mkdir()
     space = runtime.Workspace(project)
     grants = space.state / CID
-    grants.mkdir()
     other = "work.example-tailnet.ts.net"
-    (grants / "tailnet").write_text(f"{HOST}\n{other}")
-    node.hosts = frozenset({HOST, other})
-    policy = proxy.Policy({"public.example.org"})
+    space.tailnet = [HOST, other]
+    node.hosts = frozenset(space.tailnet)
     upstream, peer = socket.socketpair()
 
     def run(confined: window.Confined, command: list[str], **kwargs: object):
@@ -195,7 +195,7 @@ def test_attached_window(
             peer.settimeout(3)
             client.sendall(b"tls")
             assert peer.recv(3) == b"tls"
-            policy.update("set", [])
+            control.command(grants, "set", [])
             assert client.recv(1) == peer.recv(1) == b""
         with pytest.raises(ConnectionRefusedError):
             confined.routes[7444]()
@@ -205,11 +205,12 @@ def test_attached_window(
         monkeypatch.setenv("XDG_RUNTIME_DIR", directory)
         monkeypatch.setenv("DISPLAY", "localhost:1443")
         monkeypatch.setenv("PATH", "")
-        space.bridge.mkdir(parents=True)
         with (
             peer,
-            proxy.Broker(space.bridge / "proxy", policy, node) as broker,
-            runtime.serving(broker),
+            patch.object(tailnet, "session", return_value=nullcontext(node)) as start,
+            patch.object(space, "container", return_value=nullcontext(CID)),
+            patch.object(Endpoint, "state", return_value=b"started"),
+            space.session(allowed={"public.example.org"}),
             patch.object(node, "dial", return_value=upstream) as dial,
             patch.object(space, "current", return_value=CID),
             patch.object(cli, "Endpoint"),
@@ -221,6 +222,7 @@ def test_attached_window(
             patch.object(window, "find_browser", return_value="chromium"),
             patch.object(window.Confined, "run", run),
         ):
+            start.assert_called_once_with(space.state, space.pod_name, space.tailnet)
             assert cli.open_window(space) == 0
             dial.assert_called_once_with(other)
     assert (
