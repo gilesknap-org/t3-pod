@@ -120,3 +120,43 @@ def test_lifetime(tmp_path: Path):
         } <= set(command)
         assert "--tun=userspace-networking" in command[-1]
         assert "listen" not in command[-1]
+
+
+def test_broker(tmp_path: Path, node: Tailnet):
+    import socket
+
+    from t3_pod import proxy, runtime
+
+    from .test_control import connect
+
+    policy = proxy.Policy(None)
+    path = tmp_path / "proxy"
+    upstream, peer = socket.socketpair()
+    with (
+        peer,
+        proxy.Broker(path, policy, node) as broker,
+        runtime.serving(broker),
+        patch.object(proxy, "resolve") as dns,
+        patch.object(node, "dial", return_value=upstream) as dial,
+    ):
+        connect(path, "other.example-tailnet.ts.net", 403).close()
+        policy.update("set", [HOST + ":8443", "*.ts.net"])
+        connect(path, HOST, 403, 8443).close()
+        connect(path, "other.example-tailnet.ts.net", 403).close()
+        policy.update("set", ["other.example.org"])
+        peer.settimeout(3)
+        with connect(path, HOST.upper(), 200) as client:
+            policy.update("set", ["another.example.org"])
+            client.sendall(b"ok")
+            assert peer.recv(2) == b"ok"
+            policy.update("set", [])
+            assert client.recv(1) == peer.recv(1) == b""
+        connect(path, HOST, 403).close()
+        dial.assert_called_once_with(HOST)
+        policy.update("reset", [])
+        dial.side_effect = subprocess.CalledProcessError(1, "podman")
+        connect(path, HOST, 502).close()
+        dns.assert_not_called()
+        dns.return_value = None
+        connect(path, "private.example.org", 403).close()
+        dns.assert_called_once_with("private.example.org", 443)

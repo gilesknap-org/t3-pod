@@ -275,6 +275,10 @@ def prepare(workspace: Workspace, opts: object, yes: bool) -> Prepared | None:
                     "Installed packages and system changes persist between launches."
                 )
         detail(f"HTTPS destinations: {hosts(options.allow)}")
+        for host in options.tailnet:
+            detail(f"Tailnet to {host}:443 from the pod and window")
+        if options.tailnet:
+            detail("Anyone controlling the pod can use linked T3 environments.")
         for grant in tcp:
             ports = "" if grant.ports else " on all ports"
             detail(f"TCP to {grant}{ports}, connected from this host")
@@ -388,6 +392,7 @@ def supervise(
     command: list[str] | None,
     ready: Callable[[], None] | None = None,
 ) -> int:
+    workspace.tailnet = p.options.tailnet
     with workspace.session(
         p.allowed, p.profile, p.env_file, p.mounts, p.tcp, tuple(p.options.forward)
     ) as (
@@ -662,6 +667,13 @@ def main(args: Sequence[str] | None = None) -> int:
             help="limit HTTPS to names, host:port or *.suffix rules",
         )
         network.add_argument(
+            "--tailnet",
+            action="append",
+            default=[],
+            metavar="HOST",
+            help="allow a Tailscale peer NAME.TAILNET.ts.net on port 443 (repeatable)",
+        )
+        network.add_argument(
             "--forward",
             action="append",
             default=[],
@@ -781,6 +793,8 @@ def main(args: Sequence[str] | None = None) -> int:
             opts.devcontainer or opts.strict or opts.dedicated or opts.writable_parent
         ) and opts.command not in launching:
             parser.error("image and profile options apply at launch only")
+        if opts.tailnet and opts.command not in launching:
+            parser.error("--tailnet applies only when starting a workspace")
         if opts.forward and opts.command not in launching:
             parser.error("--forward applies only when starting a workspace")
         if (opts.allow or opts.allow_ip) and opts.command not in launching:

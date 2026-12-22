@@ -100,6 +100,11 @@ def network(rules: list[str], grants: list[str], forwards: list[str]) -> Rows:
     return [("HTTPS", rules), ("TCP", outbound), ("Port forwards", ports)]
 
 
+def tailnet_rows(hosts: list[str], blocked: bool) -> Rows:
+    note = " (blocked by HTTPS deny-all)" if blocked else ""
+    return [("Tailnet", [f"{host}:443{note}" for host in hosts])] if hosts else []
+
+
 def profile(strict: bool) -> str:
     if strict:
         return "Strict (uid 1000, read-only system, no capabilities)"
@@ -157,6 +162,8 @@ def live(workspace: "Workspace") -> Rows:
         folder = workspace.state / cid
         info = json.loads(podman(*hardening.QUIET, "container", "inspect", cid))[0]
         rules = control.command(folder, "list", [])
+        peers = folder / "tailnet"
+        tailnet = peers.read_text().splitlines() if peers.exists() else []
         grants, forwards = listed("list"), listed("forward")
         gitlab = control.command(folder, "gitlab", ["list"])
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -180,6 +187,7 @@ def live(workspace: "Workspace") -> Rows:
         ("Image", [image]),
         ("Profile", [profile(info["HostConfig"]["ReadonlyRootfs"])]),
         *network(https(rules), grants, forwards),
+        *tailnet_rows(tailnet, rules == set()),
         *mounts(info, workspace.name),
         ("GitHub", github),
         ("GitLab", sorted(gitlab or ())),
@@ -248,6 +256,7 @@ def planned(workspace: "Workspace") -> Rows:
         ("Image", [image]),
         ("Profile", [profile(options.strict)]),
         *network(https(options.allow), grants, options.forward),
+        *tailnet_rows(options.tailnet, options.allow == []),
         ("Read/write", writable),
         ("Read-only", readonly),
         ("t3-pod's own", ["Broker sockets, tools and T3 threads: added at launch"]),

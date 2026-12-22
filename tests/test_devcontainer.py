@@ -750,8 +750,18 @@ def test_terminal_config_mount(
         ):
             with plan.container(workspace, bridge, profile, env_file, ()):
                 pass
+        policy = bridge / ("linked-policy.json" if workspace.tailnet else "policy.json")
+        limits = json.loads(policy.read_text())["limits"]
+        assert limits["linkedEnvironments"] is bool(workspace.tailnet)
+        assert (
+            limits["providers"]["instances"]["codex"]["binaryPath"]
+            == "/t3pod/opt/codex/bin/codex"
+        )
         shutil.rmtree(bridge)
         expected = json.loads((plan.folder / "expected.json").read_text())
+        assert ["/etc/t3code/policy.json", "bind", str(policy), False] in expected[
+            "mounts"
+        ]
         assert list(map(list, reuse.call_args.args[0]["mounts"])) == expected["mounts"]
         mounts = {
             (dest, source, rw)
@@ -769,6 +779,9 @@ def test_terminal_config_mount(
             *((f"{plan.home}/{name}", str(folder / name), True) for name in names),
         }
 
+    workspace.tailnet = ["nas.example-tailnet.ts.net"]
+    launch(None)
+    workspace.tailnet = []
     tmpfs = [HOME, "/var/devcontainer"] if strict else []
     for folder in (login, work):
         assert launch(folder)[:2] == (shared(folder), tmpfs)
@@ -1291,6 +1304,12 @@ def test_mounts_containing_home_are_refused(
     monkeypatch.setattr(Path, "home", lambda: project.parent.parent / "elsewhere")
     data = configuration(project)
     data["configuration"]["mounts"][0]["source"] = str(devcontainer.STATE)
+    with pytest.raises(ValueError, match="even read-only"):
+        make_plan(project, data)
+
+    data["configuration"]["mounts"][0]["source"] = str(
+        devcontainer.STATE / "demo/tailscale"
+    )
     with pytest.raises(ValueError, match="even read-only"):
         make_plan(project, data)
 
