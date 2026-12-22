@@ -512,7 +512,7 @@ COMMANDS = {
         "list": "List every pod by name, with its folder and grants",
         "verify": "Check sandbox isolation and network access",
         "stop": "End the session",
-        "reset": "Remove the container and saved launch options",
+        "reset": "Remove the container, saved options and Tailscale identity",
         "build": "Build the dedicated image locally",
     },
     "Access (use COMMAND --help for details)": {

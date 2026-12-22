@@ -12,8 +12,7 @@ control. Reverse grants to host loopback are left out of the diagram.
   the pod's T3 server uses CONNECT. The confined window has a fixed relay
   per name and port to the same broker. The broker opens a stream to
   that peer and port (default 443) through a separate userspace Tailscale
-  container. Both paths
-  keep TLS end to end and stop on `https --deny-all`.
+  container. Both paths keep TLS end to end and stop on `https --deny-all`.
 - GitHub and GitLab: [](../how-to/github-access.md),
   [](../how-to/gitlab-access.md). Every process in the pod can use every grant.
 - TCP grants, forwards and reverse grants to host loopback:

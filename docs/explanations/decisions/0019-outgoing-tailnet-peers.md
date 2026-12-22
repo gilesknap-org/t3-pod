@@ -28,6 +28,7 @@ listener. Open a fresh `tailscale nc` stream through `podman exec` for each
 connection. Each grant is an exact peer and port. Serve may use a different
 HTTPS port when 443 is taken, so default to 443 and allow explicit ports
 except 22 and 23. Check the peer map at startup and before each dial.
+Pass the checked address to `nc` so it cannot resolve the name elsewhere.
 
 Extend the [CONNECT broker](0009-https-proxy-with-live-policy.md) with these
 exact grants. Give the confined browser a fixed relay per grant through
@@ -38,6 +39,10 @@ network prevents T3 from opening live connections after pairing.
 
 ## Consequences
 
+- Failure to verify the safety settings stops the launch. If the container
+  or sign-in is unavailable, the pod starts with no tailnet route. Keep
+  the managed policy tied to the requested options so a temporary outage
+  cannot discard packages in a kept container.
 - The grants survive narrowing the public allowlist. An empty HTTPS policy
   stops both paths and closes their open tunnels.
 - Only these sessions enable linked environments in T3's managed policy.

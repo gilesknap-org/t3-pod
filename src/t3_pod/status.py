@@ -82,7 +82,9 @@ def show_pods(stream: TextIO) -> None:
         print(line.rstrip(), file=stream)
 
 
-def network(rules: list[str], grants: list[str], forwards: list[str]) -> Rows:
+def network(
+    rules: list[str], grants: list[str], forwards: list[str], tailnet: list[str]
+) -> Rows:
     """Network rows. A grant is HOST[:PORTS], then any note after a space."""
     outbound: list[str] = []
     ports: list[str] = []
@@ -97,12 +99,10 @@ def network(rules: list[str], grants: list[str], forwards: list[str]) -> Rows:
             ports.append(f"Host {text} -> pod {text}")
         else:
             outbound.append(text if limits else f"{text} on all ports")
-    return [("HTTPS", rules), ("TCP", outbound), ("Port forwards", ports)]
-
-
-def tailnet_rows(grants: list[str], blocked: bool) -> Rows:
-    note = " (blocked by HTTPS deny-all)" if blocked else ""
-    return [("Tailnet", [f"{grant}{note}" for grant in grants])] if grants else []
+    rows: Rows = [("HTTPS", rules), ("TCP", outbound), ("Port forwards", ports)]
+    if tailnet:
+        rows.append(("Tailnet", tailnet))
+    return rows
 
 
 def profile(strict: bool) -> str:
@@ -186,8 +186,7 @@ def live(workspace: "Workspace") -> Rows:
         ("Session", ["Running. This is the access in force now."]),
         ("Image", [image]),
         ("Profile", [profile(info["HostConfig"]["ReadonlyRootfs"])]),
-        *network(https(rules), grants, forwards),
-        *tailnet_rows(tailnet, rules == set()),
+        *network(https(rules), grants, forwards, tailnet),
         *mounts(info, workspace.name),
         ("GitHub", github),
         ("GitLab", sorted(gitlab or ())),
@@ -255,8 +254,7 @@ def planned(workspace: "Workspace") -> Rows:
         ("Next launch", [f"Would use the following ({origin}, plus host defaults)"]),
         ("Image", [image]),
         ("Profile", [profile(options.strict)]),
-        *network(https(options.allow), grants, options.forward),
-        *tailnet_rows(options.tailnet, options.allow == []),
+        *network(https(options.allow), grants, options.forward, options.tailnet),
         ("Read/write", writable),
         ("Read-only", readonly),
         ("t3-pod's own", ["Broker sockets, tools and T3 threads: added at launch"]),

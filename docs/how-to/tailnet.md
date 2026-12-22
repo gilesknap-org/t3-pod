@@ -32,21 +32,32 @@ If T3 uses port 8444 and another service uses 443, give only
 2. On first use, follow the terminal link or scan the QR code. Sign in to
    the intended tailnet and arrange device approval if required. The
    device name starts with `t3-pod-` followed by the pod name. You have
-   two minutes. If it times out, run the launch again.
+   two minutes. Ctrl+C cancels the launch.
 3. Use the full Serve URL, for example `https://nas.example-tailnet.ts.net:8444`,
-   and complete T3 pairing with the remote server. Choose the connection
-   according to who should use it.
+   and complete T3 pairing with the remote server. You can link the
+   environment to the T3 server in the pod, which uses the HTTPS proxy,
+   or add it in the T3 window, which uses a fixed relay. A window opened
+   later with `t3-pod window` has the same grants.
 
-   - **For agents**, link the remote environment to the T3 server in the
-     pod. The server connects through the pod's HTTPS proxy.
-   - **For yourself**, add the environment in the T3 window. The window
-     connects directly to the remote T3 over a fixed relay. A window
-     opened later with `t3-pod window` has the same grants.
+**Both ways of pairing require you to trust the pod.** Choose whichever is
+more convenient. The pod serves the page in the window, so a hostile agent
+could change that page and use a pairing you made there.
 
-A grant supplies network access. You still need the remote server's T3
-pairing details. If a name is rejected, check that the device can see
-that exact peer on the selected tailnet. If the Tailscale container
-stops, the rest of the pod stays up. Restart the session to reconnect.
+## If Tailscale is unavailable
+
+If the container cannot start, the service is unreachable or sign-in fails
+or times out, t3-pod warns you and continues without tailnet access for
+that session. If the launcher cannot verify shields up, route acceptance
+off and an empty Serve configuration, it stops the whole launch.
+
+If a granted name is missing from the peer list, t3-pod names it in a
+warning. Other peers still work. Check the spelling and the device's
+access to that peer. The broker checks the current peer list before every
+connection. The pod and window share a limit of 64 tailnet connections.
+
+If sign-in expires or the Tailscale container stops during the session,
+tailnet connections fail. The rest of the pod stays up. Stop the session
+and launch again to reconnect or sign in again.
 
 ## Check or withdraw access
 
@@ -57,10 +68,11 @@ closes existing tailnet tunnels in the window and pod. Removing the last
 HTTPS rule has the same effect. Restoring a nonempty or unrestricted policy
 allows the grants again. This does not undo remote commands already sent.
 
-To drop a peer, stop the session and launch with the complete set of
-options you still want. For example, `t3-pod --dedicated` replaces all saved
-launch flags and starts the dedicated image without a tailnet. The private
-identity stays in `~/.local/share/t3-pod/<key>/tailscale/` for later use.
+To add or drop a peer or change a port, stop the session and launch
+with the complete set of options you want. For example,
+`t3-pod --dedicated` replaces all saved launch flags and starts the dedicated
+image without a tailnet. The private identity stays in
+`~/.local/share/t3-pod/<key>/tailscale/` for later use.
 
 To sign out permanently, stop the session, remove the matching device
 in the Tailscale admin console and run `t3-pod reset` in the project folder.

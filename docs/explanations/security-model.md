@@ -227,11 +227,22 @@ route acceptance off and no Serve or Funnel configuration. It starts no
 proxy listener there. Peers cannot initiate connections to this container,
 the pod or the workstation through this feature.
 
+The Tailscale container has ordinary network access, including to the site
+network. The pod itself still has only loopback. Tailscale normally shares
+a node's local and public addresses with its peers.
+
 Each grant lets every pod process and the confined window send arbitrary
 bytes to one exact peer and TCP port (default 443, never 22 or 23).
-The broker checks the peer name on each dial. The window's local T3 page reports online even with only
-loopback. A narrower public allowlist leaves these grants in force.
-`t3-pod https --deny-all` closes open tunnels and blocks new ones.
+The broker checks the peer name on every dial and uses the numeric address
+from that check. The client still verifies TLS against the original name.
+The two paths share a limit of 64 tailnet connections. A narrower public
+allowlist leaves these grants in force. `t3-pod https --deny-all` closes
+open tunnels and blocks new ones.
+
+Both linked environments and pairings in the window trust the pod. The
+pod serves the window's T3 page, so a hostile agent could change the page
+and use a pairing made there. The page reports online even though the
+window has only loopback.
 
 **Outgoing only still lets agents send project code to those machines.**
 Anyone controlling the pod can use the granted T3 servers. A linked T3
