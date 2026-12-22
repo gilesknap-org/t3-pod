@@ -25,8 +25,9 @@ and require an empty Serve configuration before starting the workspace.
 Userspace Tailscale can forward incoming traffic to its own localhost.
 Even a loopback proxy there could expose a way into the site. Run no such
 listener. Open a fresh `tailscale nc` stream through `podman exec` for each
-connection to a granted peer on port 443. Check the peer map at startup
-and again before each dial.
+connection. Each grant is an exact peer and port. Serve may use a different
+HTTPS port when 443 is taken, so default to 443 and allow explicit ports
+except 22 and 23. Check the peer map at startup and before each dial.
 
 Extend the [CONNECT broker](0009-https-proxy-with-live-policy.md) with these
 exact grants. Give the confined browser a fixed relay per grant through

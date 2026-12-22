@@ -61,12 +61,12 @@ def open_window(workspace: Workspace, ready: Callable[[], None] | None = None) -
     window.check()
     window.restrict(profile)
     more = window.x_display(os.environ)
-    grants = workspace.state / cid / "tailnet"
-    hosts = grants.read_text().splitlines() if grants.exists() else []
+    path = workspace.state / cid / "tailnet"
+    grants = path.read_text().splitlines() if path.exists() else []
     ports = (n for n in range(7443, 65536) if n not in more)
-    peers = {host: next(ports) for host in hosts}
-    for host, number in peers.items():
-        more[number] = window.to_peer(workspace.bridge / "proxy", host)
+    peers = {grant: next(ports) for grant in grants}
+    for grant, number in peers.items():
+        more[number] = window.to_peer(workspace.bridge / "proxy", grant)
     needs_script = bool(appearance or peers)
     installed = threading.Event()
 
@@ -284,8 +284,8 @@ def prepare(workspace: Workspace, opts: object, yes: bool) -> Prepared | None:
                     "Installed packages and system changes persist between launches."
                 )
         detail(f"HTTPS destinations: {hosts(options.allow)}")
-        for host in options.tailnet:
-            detail(f"Tailnet to {host}:443 from the pod and window")
+        for target in options.tailnet:
+            detail(f"Tailnet to {target} from the pod and window")
         if options.tailnet:
             detail("Anyone controlling the pod can use linked T3 environments.")
         for grant in tcp:
@@ -679,8 +679,8 @@ def main(args: Sequence[str] | None = None) -> int:
             "--tailnet",
             action="append",
             default=[],
-            metavar="HOST",
-            help="allow a Tailscale peer NAME.TAILNET.ts.net on port 443 (repeatable)",
+            metavar="HOST[:PORT]",
+            help="allow NAME.TAILNET.ts.net (port 443 by default, repeatable)",
         )
         network.add_argument(
             "--forward",

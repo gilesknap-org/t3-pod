@@ -882,7 +882,7 @@ def test_dedicated_tailnet_policy(workspace: Any, tmp_path: Path, strict: bool):
         )
     policy = tmp_path / "linked-policy.json"
     target = "/etc/t3code/policy.json"
-    workspace.tailnet = ["nas.example-tailnet.ts.net"]
+    workspace.tailnet = ["nas.example-tailnet.ts.net:443"]
 
     def podman(*args: str):
         return (

@@ -4,7 +4,7 @@
 The only network listener there is loopback, relayed over a private Unix
 socket to podman exec in the inspected workspace. The preflight uses a
 short-lived local test listener instead. No application port gets published.
-A TCP display and granted tailnet peers each get a fixed relay.
+A TCP display and granted tailnet endpoints each get a fixed relay.
 """
 
 import contextlib
@@ -112,14 +112,14 @@ def to_socket(path: str) -> Connect:
     return connect
 
 
-def to_peer(proxy: Path, host: str) -> Connect:
+def to_peer(proxy: Path, authority: str) -> Connect:
     """Use the session broker so deny-all cuts off attached windows too."""
 
     def connect() -> socket.socket:
         client = to_socket(str(proxy))()
         try:
             client.settimeout(30)
-            client.sendall(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode("ascii"))
+            client.sendall(f"CONNECT {authority} HTTP/1.1\r\n\r\n".encode("ascii"))
             with client.makefile("rb") as response:
                 if (
                     not response.readline().startswith(b"HTTP/1.1 200 ")
@@ -443,8 +443,8 @@ def browser_command(
 ) -> list[str]:
     # Keep the original host for TLS and route only the connection.
     named = "".join(
-        f"MAP {host}:443 127.0.0.1:{number} , "
-        for host, number in (tailnet or {}).items()
+        f"MAP {authority} 127.0.0.1:{number} , "
+        for authority, number in (tailnet or {}).items()
     )
     return [
         browser,

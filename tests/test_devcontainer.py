@@ -779,7 +779,7 @@ def test_terminal_config_mount(
             *((f"{plan.home}/{name}", str(folder / name), True) for name in names),
         }
 
-    workspace.tailnet = ["nas.example-tailnet.ts.net"]
+    workspace.tailnet = ["nas.example-tailnet.ts.net:443"]
     launch(None)
     workspace.tailnet = []
     tmpfs = [HOME, "/var/devcontainer"] if strict else []

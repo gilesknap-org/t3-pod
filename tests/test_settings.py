@@ -418,7 +418,6 @@ def test_summary_escapes_paths(tmp_path: Path, capsys: pytest.CaptureFixture[str
         "nas.example.org",
         "192.0.2.1",
         "*.example-tailnet.ts.net",
-        "nas.example-tailnet.ts.net:443",
         "https://nas.example-tailnet.ts.net",
         "näs.example-tailnet.ts.net",
     ],
@@ -428,6 +427,14 @@ def test_tailnet_name(bad: str):
         settings.normalize(LaunchOptions(tailnet=[bad]))
 
 
+@pytest.mark.parametrize("port", ["", "0", "22", "23", "0443", "65536", "80:443", "*"])
+def test_tailnet_port(port: str):
+    with pytest.raises(ValueError, match="Invalid Tailscale port"):
+        settings.normalize(
+            LaunchOptions(tailnet=[f"nas.example-tailnet.ts.net:{port}"])
+        )
+
+
 def test_tailnet_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
@@ -435,7 +442,7 @@ def test_tailnet_launch(
     project = tmp_path / "repo"
     project.mkdir()
     host = "nas.example-tailnet.ts.net"
-    other = "work.example-tailnet.ts.net"
+    other = host + ":8444"
     args = ["shell", "--project", str(project)]
     with (
         patch.object(cli, "podman", return_value="true"),
@@ -452,17 +459,17 @@ def test_tailnet_launch(
                     "--tailnet",
                     other,
                     "--tailnet",
-                    host,
+                    host + ":443",
                 ]
             )
             == 0
         )
         assert f"Tailnet to {host}:443" in capsys.readouterr().out
         assert cli.main(args) == 0
-        assert launch.call_args.args[1].options.tailnet == [host, other]
+        assert launch.call_args.args[1].options.tailnet == [host + ":443", other]
         assert ask.call_count == 1
         assert cli.main([*args, "--tailnet", host]) == 0
-        assert f"Removed: Tailnet to {other}:443" in capsys.readouterr().out
+        assert f"Removed: Tailnet to {other}" in capsys.readouterr().out
         assert cli.main([*args, "--dedicated"]) == 0
         assert not launch.call_args.args[1].options.tailnet
         assert ask.call_count == 3

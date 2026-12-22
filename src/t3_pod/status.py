@@ -100,9 +100,9 @@ def network(rules: list[str], grants: list[str], forwards: list[str]) -> Rows:
     return [("HTTPS", rules), ("TCP", outbound), ("Port forwards", ports)]
 
 
-def tailnet_rows(hosts: list[str], blocked: bool) -> Rows:
+def tailnet_rows(grants: list[str], blocked: bool) -> Rows:
     note = " (blocked by HTTPS deny-all)" if blocked else ""
-    return [("Tailnet", [f"{host}:443{note}" for host in hosts])] if hosts else []
+    return [("Tailnet", [f"{grant}{note}" for grant in grants])] if grants else []
 
 
 def profile(strict: bool) -> str:

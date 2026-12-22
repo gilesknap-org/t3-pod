@@ -32,9 +32,9 @@ exit 1
 
 
 class Tailnet(Endpoint):
-    def __init__(self, cid: str, hosts: list[str]):
+    def __init__(self, cid: str, grants: list[str]):
         super().__init__(cid)
-        self.hosts = frozenset(hosts)
+        self.grants = frozenset(grants)
 
     def query(self, *args: str) -> dict[str, Any]:
         data = subprocess.check_output(
@@ -75,7 +75,8 @@ class Tailnet(Endpoint):
             or self.query("serve", "status", "--json") != {}
         ):
             raise ValueError("Cannot verify outgoing-only Tailscale settings")
-        missing = self.hosts - self.peers()
+        hosts = {grant.partition(":")[0] for grant in self.grants}
+        missing = hosts - self.peers()
         if missing:
             raise ValueError("Not a Tailscale peer: " + ", ".join(sorted(missing)))
 
@@ -91,11 +92,12 @@ class Tailnet(Endpoint):
         except (AttributeError, KeyError, TypeError) as error:
             raise ValueError("Invalid Tailscale peer list") from error
 
-    def dial(self, host: str):
+    def dial(self, authority: str):
         # Check again on every connection. A name can leave the peer map.
-        if host not in self.hosts or host not in self.peers():
+        host, _, port = authority.partition(":")
+        if authority not in self.grants or host not in self.peers():
             raise ConnectionRefusedError
-        return self.stream(*CLI, "nc", host, "443")
+        return self.stream(*CLI, "nc", host, port)
 
 
 def cleanup(state: Path) -> None:
@@ -113,9 +115,9 @@ def cleanup(state: Path) -> None:
 
 
 @contextlib.contextmanager
-def session(state: Path, name: str, hosts: list[str]):
+def session(state: Path, name: str, grants: list[str]):
     cleanup(state)
-    if not hosts:
+    if not grants:
         yield None
         return
     identity = state / "tailscale"
@@ -148,7 +150,7 @@ def session(state: Path, name: str, hosts: list[str]):
         ) as child:
             if not child.stdout or child.stdout.readline() != b"ready\n":
                 raise ValueError("Tailscale container failed to start")
-            node = Tailnet(record.read_text().strip(), hosts)
+            node = Tailnet(record.read_text().strip(), grants)
             node.up(name)
             yield node
     finally:

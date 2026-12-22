@@ -9,9 +9,10 @@ control. Reverse grants to host loopback are left out of the diagram.
   `t3-pod https`; `--deny-all` is the emergency stop. The proxy refuses plain
   HTTP requests.
 - [Tailnet peers](../how-to/tailnet.md) (optional, outside the diagram):
-  the pod's T3 server uses CONNECT. The confined window has one fixed relay
-  per peer to the same broker. The broker opens a stream to that peer on
-  port 443 through a separate userspace Tailscale container. Both paths
+  the pod's T3 server uses CONNECT. The confined window has a fixed relay
+  per name and port to the same broker. The broker opens a stream to
+  that peer and port (default 443) through a separate userspace Tailscale
+  container. Both paths
   keep TLS end to end and stop on `https --deny-all`.
 - GitHub and GitLab: [](../how-to/github-access.md),
   [](../how-to/gitlab-access.md). Every process in the pod can use every grant.

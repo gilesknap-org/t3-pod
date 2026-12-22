@@ -11,6 +11,8 @@ from t3_pod.tailnet import CLI, Tailnet
 
 CID = "a" * 64
 HOST = "nas.example-tailnet.ts.net"
+DEFAULT = HOST + ":443"
+CUSTOM = HOST + ":8444"
 PREFS = {"ShieldsUp": True, "RouteAll": False}
 STATUS = {"BackendState": "Running", "Peer": {"key": {"DNSName": HOST.upper() + "."}}}
 
@@ -18,10 +20,11 @@ STATUS = {"BackendState": "Running", "Peer": {"key": {"DNSName": HOST.upper() + 
 @pytest.fixture
 def node():
     with patch.object(Endpoint, "state", return_value=b"started"):
-        return Tailnet(CID, [HOST])
+        return Tailnet(CID, [DEFAULT, CUSTOM])
 
 
-def test_checked_peer(node: Tailnet):
+@pytest.mark.parametrize("port", ["443", "8444"])
+def test_checked_peer(node: Tailnet, port: str):
     with (
         patch.object(subprocess, "run") as run,
         patch.object(subprocess, "check_output") as query,
@@ -46,11 +49,13 @@ def test_checked_peer(node: Tailnet):
             ["status", "--json"],
         ]
         with pytest.raises(ConnectionRefusedError):
-            node.dial("other.example-tailnet.ts.net")
-        node.dial(HOST)
+            node.dial("other.example-tailnet.ts.net:443")
         with pytest.raises(ConnectionRefusedError):
-            node.dial(HOST)
-        stream.assert_called_once_with(*CLI, "nc", HOST, "443")
+            node.dial(HOST + ":8443")
+        node.dial(f"{HOST}:{port}")
+        with pytest.raises(ConnectionRefusedError):
+            node.dial(f"{HOST}:{port}")
+        stream.assert_called_once_with(*CLI, "nc", HOST, port)
 
 
 @pytest.mark.parametrize(
@@ -100,7 +105,7 @@ def test_lifetime(tmp_path: Path):
         start.side_effect = launch
         with (
             pytest.raises(KeyboardInterrupt),
-            tailnet.session(tmp_path, "demo", [HOST]),
+            tailnet.session(tmp_path, "demo", [DEFAULT]),
         ):
             pytest.fail("unverified node accepted")
         assert [c.args[0][-1] for c in remove.call_args_list] == ["b" * 64, CID]
@@ -123,7 +128,8 @@ def test_lifetime(tmp_path: Path):
         assert "listen" not in command[-1]
 
 
-def test_broker(tmp_path: Path, node: Tailnet):
+@pytest.mark.parametrize("port", [443, 8444])
+def test_broker(tmp_path: Path, node: Tailnet, port: int):
     import socket
 
     from t3_pod import proxy, runtime
@@ -146,14 +152,14 @@ def test_broker(tmp_path: Path, node: Tailnet):
         connect(path, "other.example-tailnet.ts.net", 403).close()
         policy.update("set", ["other.example.org"])
         peer.settimeout(3)
-        with connect(path, HOST.upper(), 200) as client:
+        with connect(path, HOST.upper(), 200, port) as client:
             policy.update("set", ["another.example.org"])
             client.sendall(b"ok")
             assert peer.recv(2) == b"ok"
             policy.update("set", [])
             assert client.recv(1) == peer.recv(1) == b""
-        connect(path, HOST, 403).close()
-        dial.assert_called_once_with(HOST)
+        connect(path, HOST, 403, port).close()
+        dial.assert_called_once_with(f"{HOST}:{port}")
         policy.update("reset", [])
         dial.side_effect = subprocess.CalledProcessError(1, "podman")
         connect(path, HOST, 502).close()
@@ -177,16 +183,14 @@ def test_attached_window(
     project.mkdir()
     space = runtime.Workspace(project)
     grants = space.state / CID
-    other = "work.example-tailnet.ts.net"
-    space.tailnet = [HOST, other]
-    node.hosts = frozenset(space.tailnet)
+    space.tailnet = [DEFAULT, CUSTOM]
     upstream, peer = socket.socketpair()
 
     def run(confined: window.Confined, command: list[str], **kwargs: object):
         assert set(confined.routes) == {3773, 7443, 7444, 7445}
         assert (
             f"--host-resolver-rules=MAP {HOST}:443 127.0.0.1:7444 , "
-            f"MAP {other}:443 127.0.0.1:7445 , MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
+            f"MAP {HOST}:8444 127.0.0.1:7445 , MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
         ) in command
         assert "--remote-debugging-pipe" in command
         assert "?t3-pod-launch=" in command[-1]
@@ -224,7 +228,7 @@ def test_attached_window(
         ):
             start.assert_called_once_with(space.state, space.pod_name, space.tailnet)
             assert cli.open_window(space) == 0
-            dial.assert_called_once_with(other)
+            dial.assert_called_once_with(CUSTOM)
     assert (
         "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
         in window.browser_command("chromium", tmp_path, 3773)

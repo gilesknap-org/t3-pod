@@ -191,20 +191,20 @@ class Connect(socketserver.BaseRequestHandler):
                         break
                 else:
                     return
-                authority = line[1].decode("ascii")
+                authority = line[1].decode("ascii").lower()
                 node = broker.tailnet
-                name = authority.partition(":")[0].lower()
+                name, _, service = authority.partition(":")
                 if node and name.endswith(".ts.net"):
                     # Never fall back to public DNS, even for an explicit --allow.
                     if (
-                        name not in node.hosts
-                        or authority.lower() != f"{name}:443"
+                        authority not in node.grants
+                        or not valid_port(service)
                         or not policy.permits(None)
                     ):
                         sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
                         return
                     try:
-                        upstream = node.dial(name)
+                        upstream = node.dial(authority)
                     except (OSError, ValueError, subprocess.SubprocessError):
                         sock.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
                         return
@@ -216,7 +216,7 @@ class Connect(socketserver.BaseRequestHandler):
                 if not host:
                     sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
                     return
-                port = int(authority.partition(":")[2])
+                port = int(service)
                 target = resolve(host, port)
                 if not target or not policy.check(authority):
                     sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")

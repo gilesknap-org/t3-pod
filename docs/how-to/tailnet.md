@@ -13,11 +13,17 @@ permissions and restrict the device's access in your tailnet too.
 ## Launch and sign in
 
 From a terminal in the project folder, give the full name of each peer.
-Leave off the URL scheme, port and path. Only TCP port 443 is available.
+Leave off the URL scheme and path. Each `--tailnet HOST[:PORT]` grants one
+exact name and TCP port. The port defaults to 443. Repeat the option for
+another port on the same machine or a different peer. Addresses, wildcards
+and ports 22 and 23 are refused.
 
 ```bash
-t3-pod --tailnet nas.example-tailnet.ts.net --tailnet work.example-tailnet.ts.net
+t3-pod --tailnet nas.example-tailnet.ts.net --tailnet nas.example-tailnet.ts.net:8444
 ```
+
+If T3 uses port 8444 and another service uses 443, give only
+`--tailnet nas.example-tailnet.ts.net:8444`. That leaves port 443 blocked.
 
 1. Review the access summary. Include any other launch options you want
    to keep. A plain `t3-pod` reuses the [saved options](remember-launch-options.md).
@@ -27,7 +33,7 @@ t3-pod --tailnet nas.example-tailnet.ts.net --tailnet work.example-tailnet.ts.ne
    the intended tailnet and arrange device approval if required. The
    device name starts with `t3-pod-` followed by the pod name. You have
    two minutes. If it times out, run the launch again.
-3. Use the full Serve URL, for example `https://nas.example-tailnet.ts.net`,
+3. Use the full Serve URL, for example `https://nas.example-tailnet.ts.net:8444`,
    and complete T3 pairing with the remote server. Choose the connection
    according to who should use it.
 
@@ -44,7 +50,7 @@ stops, the rest of the pod stays up. Restart the session to reconnect.
 
 ## Check or withdraw access
 
-`t3-pod status` shows granted names for the running session or next launch.
+`t3-pod status` shows granted names and ports for the running session or next launch.
 The grants are separate from `--allow`, `https --set` and `https --agents-only`.
 For an emergency stop, run `t3-pod https --deny-all` on the host. This also
 closes existing tailnet tunnels in the window and pod. Removing the last

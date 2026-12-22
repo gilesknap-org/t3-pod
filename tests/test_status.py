@@ -346,10 +346,10 @@ def test_tailnet_status(project: Path, capsys: pytest.CaptureFixture[str]):
     settings.save(Workspace(project), LaunchOptions(tailnet=[host]), [])
     assert run(project, capsys)["Tailnet"] == [host + ":443"]
     with session(project, None) as (folder, _):
-        other = "work.example-tailnet.ts.net"
+        other = "work.example-tailnet.ts.net:8444"
         (folder / "tailnet").write_text(other)
-        assert run(project, capsys)["Tailnet"] == [other + ":443"]
+        assert run(project, capsys)["Tailnet"] == [other]
         control.command(folder, "set", [])
         assert run(project, capsys)["Tailnet"] == [
-            other + ":443 (blocked by HTTPS deny-all)"
+            other + " (blocked by HTTPS deny-all)"
         ]

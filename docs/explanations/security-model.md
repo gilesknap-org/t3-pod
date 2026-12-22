@@ -228,8 +228,8 @@ proxy listener there. Peers cannot initiate connections to this container,
 the pod or the workstation through this feature.
 
 Each grant lets every pod process and the confined window send arbitrary
-bytes to one peer on TCP port 443. The broker checks the peer name on
-each dial. The window's local T3 page reports online even with only
+bytes to one exact peer and TCP port (default 443, never 22 or 23).
+The broker checks the peer name on each dial. The window's local T3 page reports online even with only
 loopback. A narrower public allowlist leaves these grants in force.
 `t3-pod https --deny-all` closes open tunnels and blocks new ones.
 

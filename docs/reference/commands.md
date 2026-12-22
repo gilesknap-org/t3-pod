@@ -70,7 +70,7 @@ a session, and t3-pod
 | Option | Effect |
 | --- | --- |
 | `--allow DOMAIN ...` | Limit HTTPS to names, `host:port` or `*.suffix` rules |
-| `--tailnet HOST` | Reach a [Tailscale peer](../how-to/tailnet.md) from the pod and window on port 443. Exact `NAME.TAILNET.ts.net`, repeatable |
+| `--tailnet HOST[:PORT]` | Reach one [Tailscale peer](../how-to/tailnet.md) and port from the pod and window. Exact `NAME.TAILNET.ts.net`, default port 443. Repeatable. Ports 22 and 23 are refused |
 | `--allow-ip HOST[:PORTS]` | Grant TCP to an IPv4 address, CIDR range or host name. Repeatable |
 | `--forward PORT[:HOSTPORT]` | Publish a workspace port on host loopback. Repeatable |
 | `--mount PATH`, `--mount-rw PATH` | [Mount extra files](../how-to/mount-extra-paths.md) at `/mnt/<name>`, read-only or writable. Repeatable |
