@@ -703,7 +703,9 @@ class Workspace:
             with (
                 tailnet.session(self.state, self.pod_name, self.tailnet) as node,
                 self.verification(bridge, policy, profile, env_file),
-                Broker(bridge / "proxy", policy, node) as broker,
+                Broker(
+                    bridge / "proxy", policy, node, reserve_tailnet=bool(self.tailnet)
+                ) as broker,
                 serving(broker),
                 (
                     self.devcontainer.container(self, bridge, profile, env_file, mounts)

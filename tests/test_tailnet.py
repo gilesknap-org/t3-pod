@@ -1,20 +1,33 @@
 import json
+import socket
 import subprocess
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from t3_pod import tailnet
+from t3_pod import proxy, runtime, tailnet
 from t3_pod.endpoint import Endpoint
 from t3_pod.tailnet import CLI, Tailnet
+
+from .test_control import connect
 
 CID = "a" * 64
 HOST = "nas.example-tailnet.ts.net"
 DEFAULT = HOST + ":443"
 CUSTOM = HOST + ":8444"
 PREFS = {"ShieldsUp": True, "RouteAll": False}
-STATUS = {"BackendState": "Running", "Peer": {"key": {"DNSName": HOST.upper() + "."}}}
+IP = "100.64.0.42"
+STATUS = {
+    "BackendState": "Running",
+    "Peer": {
+        "key": {
+            "DNSName": HOST.upper() + ".",
+            "TailscaleIPs": [IP, "fd7a:115c:a1e0::42"],
+        }
+    },
+}
 
 
 @pytest.fixture
@@ -31,7 +44,15 @@ def test_checked_peer(node: Tailnet, port: str):
         patch.object(node, "stream") as stream,
     ):
         query.side_effect = map(
-            json.dumps, [PREFS, {}, STATUS, STATUS, STATUS | {"Peer": {}}]
+            json.dumps,
+            [
+                PREFS,
+                {},
+                STATUS,
+                STATUS
+                | {"Peer": {"new": {"DNSName": HOST, "TailscaleIPs": ["100.64.0.43"]}}},
+                STATUS | {"Peer": {}},
+            ],
         )
         node.up("demo")
         command = run.call_args.args[0]
@@ -55,7 +76,8 @@ def test_checked_peer(node: Tailnet, port: str):
         node.dial(f"{HOST}:{port}")
         with pytest.raises(ConnectionRefusedError):
             node.dial(f"{HOST}:{port}")
-        stream.assert_called_once_with(*CLI, "nc", HOST, port)
+        stream.assert_called_once_with(*CLI, "nc", "100.64.0.43", port)
+        assert query.call_args.kwargs["stderr"] == subprocess.DEVNULL
 
 
 @pytest.mark.parametrize(
@@ -67,26 +89,119 @@ def test_checked_peer(node: Tailnet, port: str):
         [PREFS, {"TCP": {"443": {}}}],
         [PREFS, {"AllowFunnel": {}}],
         [PREFS, None],
-        [PREFS, {}, {"BackendState": "Stopped"}],
-        [PREFS, {}, STATUS | {"Peer": None, "Self": {"DNSName": HOST}}],
-        [PREFS, {}, STATUS | {"Peer": {"key": {"DNSName": "extra." + HOST}}}],
-        [PREFS, {}, STATUS | {"Peer": {"key": {"NoName": True}}}],
+        [PREFS, "malformed"],
+        [PREFS, {"AllowFunnel": {"example": True}}],
     ],
 )
-def test_refuse_unverified_node(node: Tailnet, answers: list[object]):
+def test_refuse_unverified_node(tmp_path: Path, node: Tailnet, answers: list[object]):
     with (
+        patch.object(tailnet, "container", return_value=nullcontext(node)),
         patch.object(subprocess, "run"),
         patch.object(subprocess, "check_output", side_effect=map(json.dumps, answers)),
-        pytest.raises(ValueError),
+        pytest.raises(tailnet.UnsafeSettingsError, match="Cannot verify"),
+        tailnet.session(tmp_path, "demo", [DEFAULT]),
     ):
-        node.up("demo")
+        pytest.fail("unsafe settings allowed")
+
+
+def test_failed_security_query(tmp_path: Path, node: Tailnet):
+    with (
+        patch.object(tailnet, "container", return_value=nullcontext(node)),
+        patch.object(subprocess, "run"),
+        patch.object(
+            node, "query", side_effect=subprocess.TimeoutExpired("podman", 10)
+        ),
+        pytest.raises(tailnet.UnsafeSettingsError, match="Cannot verify"),
+        tailnet.session(tmp_path, "demo", [DEFAULT]),
+    ):
+        pytest.fail("unverified settings allowed")
+
+
+def test_missing_peer(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    missing = "absent.example-tailnet.ts.net"
+    grants = [DEFAULT, missing + ":443"]
+    with patch.object(Endpoint, "state", return_value=b"started"):
+        node = Tailnet(CID, grants)
+    with (
+        patch.object(tailnet, "container", return_value=nullcontext(node)),
+        patch.object(subprocess, "run"),
+        patch.object(node, "query", side_effect=[PREFS, {}, STATUS, STATUS, STATUS]),
+        patch.object(node, "stream") as stream,
+        tailnet.session(tmp_path, "demo", grants) as active,
+    ):
+        assert active is node
+        warning = capsys.readouterr().err
+        assert missing in warning and HOST not in warning
+        with pytest.raises(ConnectionRefusedError):
+            node.dial(grants[1])
+        node.dial(DEFAULT)
+        stream.assert_called_once_with(*CLI, "nc", IP, "443")
+
+
+@pytest.mark.parametrize("stage", ["start", "sign-in", "timeout", "expired", "service"])
+def test_unavailable(tmp_path: Path, stage: str, capsys: pytest.CaptureFixture[str]):
+    record = tmp_path / "tailnet.cid"
+    command = ["podman", "exec", CID, "tailscale", "up"]
+    failed = subprocess.CalledProcessError(1, command)
+
+    def launch(*args: object, **kwargs: object):
+        record.write_text(CID)
+        child = MagicMock()
+        child.__enter__.return_value.stdout.readline.return_value = (
+            b"" if stage == "start" else b"ready\n"
+        )
+        return child
+
+    def run(args: list[str], **kwargs: object):
+        if args[1] == "exec":
+            if stage == "sign-in":
+                raise failed
+            if stage == "timeout":
+                raise subprocess.TimeoutExpired(command, 130)
+        return subprocess.CompletedProcess[bytes](args, 0)
+
+    with (
+        patch.object(subprocess, "Popen", side_effect=launch),
+        patch.object(subprocess, "run", side_effect=run) as calls,
+        patch.object(Endpoint, "state", return_value=b"started"),
+        patch.object(
+            Tailnet,
+            "query",
+            side_effect=[
+                PREFS,
+                {},
+                failed if stage == "service" else {"BackendState": "NeedsLogin"},
+            ],
+        ),
+        tailnet.session(tmp_path, "demo", [DEFAULT]) as active,
+    ):
+        assert active is None and not record.exists()
+        assert calls.call_args.args[0][-1] == CID
+        assert calls.call_args.args[0][1] == "rm"
+        warning = capsys.readouterr().err
+        assert "without tailnet access" in warning and "Launch again" in warning
+        assert "podman" not in warning and CID not in warning
+
+
+def test_no_dns_fallback_when_unavailable(tmp_path: Path):
+    path = tmp_path / "proxy"
+    with (
+        proxy.Broker(path, proxy.Policy(None), reserve_tailnet=True) as broker,
+        runtime.serving(broker),
+        patch.object(proxy, "resolve") as dns,
+    ):
+        connect(path, HOST, 403).close()
+        connect(path, HOST, 403, 8444).close()
+        dns.assert_not_called()
 
 
 def test_lifetime(tmp_path: Path):
     record = tmp_path / "tailnet.cid"
     with (
         patch.object(subprocess, "Popen") as start,
-        patch.object(subprocess, "run") as remove,
+        patch.object(
+            subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+        ) as remove,
         patch.object(Endpoint, "state", return_value=b"started"),
         patch.object(Tailnet, "up", side_effect=KeyboardInterrupt),
     ):
@@ -99,7 +214,7 @@ def test_lifetime(tmp_path: Path):
             assert not record.exists()
             record.write_text(CID)
             child = MagicMock()
-            child.__enter__.return_value.stdout = [b"pulling\n", b"ready\n"]
+            child.__enter__.return_value.stdout.readline.return_value = b"ready\n"
             return child
 
         start.side_effect = launch
@@ -112,7 +227,7 @@ def test_lifetime(tmp_path: Path):
         assert not record.exists()
         identity = tmp_path / "tailscale"
         assert identity.stat().st_mode & 0o777 == 0o700
-        assert start.call_args.kwargs["stderr"] == subprocess.STDOUT
+        assert start.call_args.kwargs["stderr"] == subprocess.DEVNULL
         command = start.call_args.args[0]
         assert {
             "--rm",
@@ -120,9 +235,10 @@ def test_lifetime(tmp_path: Path):
             "--network=private",
             "--cap-drop=all",
             "--security-opt=no-new-privileges",
+            "--security-opt=label=disable",
             "--read-only",
             "--tmpfs=/tmp",
-            f"{identity}:/state:Z",
+            f"{identity}:/state",
             tailnet.IMAGE,
         } <= set(command)
         assert "--tun=userspace-networking" in command[-1]
@@ -131,12 +247,6 @@ def test_lifetime(tmp_path: Path):
 
 @pytest.mark.parametrize("port", [443, 8444])
 def test_broker(tmp_path: Path, node: Tailnet, port: int):
-    import socket
-
-    from t3_pod import proxy, runtime
-
-    from .test_control import connect
-
     policy = proxy.Policy(None)
     path = tmp_path / "proxy"
     upstream, peer = socket.socketpair()
@@ -173,11 +283,9 @@ def test_broker(tmp_path: Path, node: Tailnet, port: int):
 def test_attached_window(
     tmp_path: Path, node: Tailnet, monkeypatch: pytest.MonkeyPatch
 ):
-    import socket
     import tempfile
-    from contextlib import nullcontext
 
-    from t3_pod import cli, control, runtime, window
+    from t3_pod import cli, control, window
 
     monkeypatch.setattr(runtime, "STATE", tmp_path / "state")
     project = tmp_path / "repo"
@@ -239,3 +347,38 @@ def test_attached_window(
         "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
         in window.browser_command("chromium", tmp_path, 3773)
     )
+
+
+def test_connection_limit(tmp_path: Path, node: Tailnet):
+    from t3_pod import window
+
+    path = tmp_path / "proxy"
+    with (
+        proxy.Broker(path, proxy.Policy(None), node) as broker,
+        runtime.serving(broker),
+        ExitStack() as sockets,
+    ):
+
+        def dial(authority: str):
+            if authority == CUSTOM:
+                raise ConnectionRefusedError
+            upstream, peer = socket.socketpair()
+            sockets.enter_context(peer)
+            return upstream
+
+        with patch.object(node, "dial", side_effect=dial) as target:
+            # Failed dials must release their slot too.
+            connect(path, HOST, 502, 8444).close()
+            clients = [
+                sockets.enter_context(connect(path, HOST, 200)) for _ in range(64)
+            ]
+            with pytest.raises(ConnectionRefusedError):
+                window.to_peer(path, DEFAULT)()
+            connect(path, HOST, 503).close()
+            assert target.call_count == 65
+            clients[0].close()
+            # Wait for the handler to finish before trying the window again.
+            assert broker.tailnet_slots.acquire(timeout=3)
+            broker.tailnet_slots.release()
+            with window.to_peer(path, DEFAULT)():
+                assert target.call_count == 66

@@ -1,6 +1,7 @@
 """One outbound-only userspace Tailscale node per granted session."""
 
 import contextlib
+import ipaddress
 import json
 import re
 import subprocess
@@ -32,6 +33,10 @@ exit 1
 """
 
 
+class UnsafeSettingsError(ValueError):
+    """The node might accept incoming connections or advertised routes."""
+
+
 class Tailnet(Endpoint):
     def __init__(self, cid: str, grants: list[str]):
         super().__init__(cid)
@@ -39,7 +44,9 @@ class Tailnet(Endpoint):
 
     def query(self, *args: str) -> dict[str, Any]:
         data = subprocess.check_output(
-            ["podman", "exec", self.cid, *CLI, *args], timeout=10
+            ["podman", "exec", self.cid, *CLI, *args],
+            timeout=10,
+            stderr=subprocess.DEVNULL,
         )
         result = json.loads(data)
         if not isinstance(result, dict):
@@ -69,36 +76,54 @@ class Tailnet(Endpoint):
             check=True,
             timeout=130,
         )
-        prefs = self.query("debug", "prefs")
-        if (
-            prefs.get("ShieldsUp") is not True
-            or prefs.get("RouteAll") is not False
-            or self.query("serve", "status", "--json") != {}
-        ):
-            raise ValueError("Cannot verify outgoing-only Tailscale settings")
+        try:
+            prefs = self.query("debug", "prefs")
+            safe = (
+                prefs.get("ShieldsUp") is True
+                and prefs.get("RouteAll") is False
+                and self.query("serve", "status", "--json") == {}
+            )
+        except (OSError, subprocess.SubprocessError, ValueError):
+            safe = False
+        if not safe:
+            raise UnsafeSettingsError(
+                "Cannot verify Tailscale shields up, routes off and Serve disabled"
+            )
         hosts = {grant.partition(":")[0] for grant in self.grants}
-        missing = hosts - self.peers()
+        missing = hosts - self.peers().keys()
         if missing:
-            raise ValueError("Not a Tailscale peer: " + ", ".join(sorted(missing)))
+            print(
+                "Warning: Tailscale peers not found: "
+                + ", ".join(sorted(missing))
+                + ". Check the names and launch again.",
+                file=sys.stderr,
+            )
 
-    def peers(self) -> set[str]:
+    def peers(self) -> dict[str, list[str]]:
         status = self.query("status", "--json")
         if status.get("BackendState") != "Running":
             raise ValueError("Tailscale is not running")
         peers: dict[str, Any] = status.get("Peer") or {}
         try:
             return {
-                peer["DNSName"].lower().removesuffix(".") for peer in peers.values()
+                peer["DNSName"].lower().removesuffix("."): peer["TailscaleIPs"]
+                for peer in peers.values()
+                if peer.get("TailscaleIPs")
             }
         except (AttributeError, KeyError, TypeError) as error:
             raise ValueError("Invalid Tailscale peer list") from error
 
     def dial(self, authority: str):
-        # Check again on every connection. A name can leave the peer map.
+        # Recheck on every connection and pin the address in the same snapshot.
+        # Passing the name to nc could fall back to ordinary DNS.
         host, _, port = authority.partition(":")
-        if authority not in self.grants or host not in self.peers():
+        if authority not in self.grants:
             raise ConnectionRefusedError
-        return self.stream(*CLI, "nc", host, port)
+        addresses = self.peers().get(host)
+        if not addresses:
+            raise ConnectionRefusedError
+        address = ipaddress.ip_address(addresses[0])
+        return self.stream(*CLI, "nc", str(address), port)
 
 
 def cleanup(state: Path) -> None:
@@ -107,24 +132,17 @@ def cleanup(state: Path) -> None:
     if record.exists():
         cid = record.read_text().strip()
         if re.fullmatch("[a-f0-9]{64}", cid):
-            subprocess.run(
+            result = subprocess.run(
                 ["podman", "rm", "--ignore", "-f", "-t", "1", cid],
-                check=True,
-                stdout=subprocess.DEVNULL,
+                capture_output=True,
             )
+            if result.returncode:
+                raise ValueError("Could not remove the previous Tailscale container")
         record.unlink(missing_ok=True)
 
 
-@contextlib.contextmanager
-def session(state: Path, name: str, grants: list[str]):
-    cleanup(state)
-    if not grants:
-        yield None
-        return
-    identity = state / "tailscale"
-    identity.mkdir(mode=0o700, exist_ok=True)
-    record = state / "tailnet.cid"
-    command = [
+def run_args(identity: Path, record: Path) -> list[str]:
+    return [
         "podman",
         "run",
         "--rm",
@@ -134,35 +152,67 @@ def session(state: Path, name: str, grants: list[str]):
         "--network=private",
         "--cap-drop=all",
         "--security-opt=no-new-privileges",
+        "--security-opt=label=disable",
         "--read-only",
         "--read-only-tmpfs=false",
         "--tmpfs=/tmp",
         "--http-proxy=false",
         "-v",
-        f"{identity}:/state:Z",
+        f"{identity}:/state",
         "--entrypoint=sh",
         IMAGE,
         "-ec",
         START,
     ]
+
+
+@contextlib.contextmanager
+def container(state: Path, grants: list[str]):
+    identity = state / "tailscale"
+    identity.mkdir(mode=0o700, exist_ok=True)
+    record = state / "tailnet.cid"
     try:
         with subprocess.Popen(
-            # Do not hold the launching terminal's stderr open after desktop
-            # startup. Pass Podman's pull progress and errors on until ready.
-            command,
+            run_args(identity, record),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stderr=subprocess.DEVNULL,
         ) as child:
             assert child.stdout
-            for line in child.stdout:
-                if line == b"ready\n":
-                    break
-                print(line.decode(errors="replace"), end="", file=sys.stderr)
-            else:
+            if child.stdout.readline() != b"ready\n":
                 raise ValueError("Tailscale container failed to start")
-            node = Tailnet(record.read_text().strip(), grants)
-            node.up(name)
-            yield node
+            yield Tailnet(record.read_text().strip(), grants)
     finally:
-        cleanup(state)
+        try:
+            cleanup(state)
+        except (OSError, ValueError):
+            print("Warning: could not confirm Tailscale removal.", file=sys.stderr)
+
+
+@contextlib.contextmanager
+def session(state: Path, name: str, grants: list[str]):
+    # Catch startup failures only. Never swallow an error from the workspace.
+    with contextlib.ExitStack() as stack:
+        node = None
+        try:
+            cleanup(state)
+            if grants:
+                print("Starting the Tailscale container...", flush=True)
+                node = stack.enter_context(container(state, grants))
+                node.up(name)
+        except UnsafeSettingsError:
+            raise
+        except (OSError, ValueError, subprocess.SubprocessError):
+            stack.close()
+            reason = (
+                "sign-in or service unavailable"
+                if node
+                else "container failed to start"
+            )
+            print(
+                f"Warning: Tailscale {reason}. Continuing without tailnet access. "
+                "Launch again to retry.",
+                file=sys.stderr,
+            )
+            node = None
+        yield node
