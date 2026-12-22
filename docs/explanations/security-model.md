@@ -162,7 +162,7 @@ destinations through a host CONNECT broker on port 443 by default. Other
 ports require an exact host and port in the
 live [HTTPS policy](../how-to/https-policy.md).
 
-The host broker resolves each name and rejects literal addresses,
+For public destinations the host broker resolves each name and rejects literal addresses,
 non-global or multicast IPv4 answers and addresses on non-default host
 routes. It checks all IPv4 answers and connects by numeric address.
 IPv6, direct DNS, SSH and ordinary HTTP have no forwarding path.
@@ -217,6 +217,26 @@ profile. A private IPv4 pin, given by the user or looked up on the host when
 granting, allows only GitLab routes on port 443 at that address, subject to
 DNS, host route checks, the live HTTPS hostname policy and TLS verification. CONNECT and TCP permissions stay unchanged.
 
+### Outgoing tailnet access
+
+Get site approval before [joining a tailnet from the pod](../how-to/tailnet.md).
+Only the session's separate rootless Tailscale container joins. It runs
+in userspace with no capabilities, no new privileges, a read-only root
+and a private identity outside the pod. The launcher checks shields up,
+route acceptance off and no Serve or Funnel configuration. It starts no
+proxy listener there. Peers cannot initiate connections to this container,
+the pod or the workstation through this feature.
+
+Each grant lets every pod process and the confined window send arbitrary
+bytes to one peer on TCP port 443. The broker checks the peer name on
+each dial. The window's local T3 page reports online even with only
+loopback. A narrower public allowlist leaves these grants in force.
+`t3-pod https --deny-all` closes open tunnels and blocks new ones.
+
+**Outgoing only still lets agents send project code to those machines.**
+Anyone controlling the pod can use the granted T3 servers. A linked T3
+with full access runs commands on its own machine, outside this sandbox.
+
 ### Explicit loopback forwarding
 
 [Loopback forwards](../how-to/tcp-relay.md) expose one workspace port to
@@ -231,8 +251,8 @@ Both directions share the private TCP relay's 64-connection limit.
 
 [TCP grants](../how-to/tcp-relay.md) (`--allow-ip`, `t3-pod tcp`) are a
 separate path, approved per session and independent of the HTTPS
-allowlist. The CONNECT broker still refuses every private, literal or non-global
-destination; a grant never widens it.
+allowlist. A TCP grant never widens CONNECT access. Public DNS lookups still
+reject every private or non-global address.
 
 For each grant the launcher, from outside the container through Podman's
 user namespace, adds the approved addresses to the container's loopback

@@ -28,7 +28,7 @@ The last four join the running session, or start one if there is none. See
 | `t3-pod list` | [List every pod](pod-names) by name: running or not, image, folders and GitHub grants |
 | `t3-pod verify` | [Check the isolation](../how-to/verify-workspace.md) of a running session |
 | `t3-pod stop` | End the session, even with terminals attached |
-| `t3-pod reset` | Remove the stopped container and saved launch options. Keeps files, T3 threads and logins in provider profiles |
+| `t3-pod reset` | Remove the stopped container, saved launch options and local Tailscale identity. Keeps files, T3 threads and logins in provider profiles |
 | `t3-pod build` | [Build the dedicated image](../how-to/installation.md) on this host |
 | `t3-pod --version` | Show the installed version |
 
@@ -44,8 +44,8 @@ tokens in the host keyring. See
 | `t3-pod https` | Show the HTTPS rules |
 | `t3-pod https --set DOMAIN ...` | Replace the rules |
 | `t3-pod https --remove DOMAIN ...` | Remove exact rules |
-| `t3-pod https --agents-only` | Allow only the Claude Code and Codex hosts |
-| `t3-pod https --deny-all` | Block all HTTPS, including the agents |
+| `t3-pod https --agents-only` | Limit public HTTPS to Claude Code and Codex hosts. Tailnet grants remain |
+| `t3-pod https --deny-all` | Block all HTTPS, including agents and open tailnet tunnels |
 | `t3-pod https --reset` | Restore the rules from launch |
 | `t3-pod tcp` | List TCP grants |
 | `t3-pod tcp --grant HOST[:PORTS]` | Let the workspace reach a host. `--revoke` withdraws it |
@@ -70,6 +70,7 @@ a session, and t3-pod
 | Option | Effect |
 | --- | --- |
 | `--allow DOMAIN ...` | Limit HTTPS to names, `host:port` or `*.suffix` rules |
+| `--tailnet HOST` | Reach a [Tailscale peer](../how-to/tailnet.md) from the pod and window on port 443. Exact `NAME.TAILNET.ts.net`, repeatable |
 | `--allow-ip HOST[:PORTS]` | Grant TCP to an IPv4 address, CIDR range or host name. Repeatable |
 | `--forward PORT[:HOSTPORT]` | Publish a workspace port on host loopback. Repeatable |
 | `--mount PATH`, `--mount-rw PATH` | [Mount extra files](../how-to/mount-extra-paths.md) at `/mnt/<name>`, read-only or writable. Repeatable |

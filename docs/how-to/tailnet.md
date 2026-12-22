@@ -1,0 +1,63 @@
+# Reach other T3 servers on a tailnet
+
+Use this when other T3 servers are already published with Tailscale Serve
+at addresses such as `https://nas.example-tailnet.ts.net`. Only a separate
+container for this pod joins the tailnet. The workstation stays off it.
+
+**Get site approval before joining a tailnet from the pod.** Outgoing only
+still lets agents send project code and credentials to machines they can
+reach. Anyone controlling the pod can use the granted T3 servers. A linked
+T3 with full access can run commands on its machine. Check the remote
+permissions and restrict the device's access in your tailnet too.
+
+## Launch and sign in
+
+From a terminal in the project folder, give the full name of each peer.
+Leave off the URL scheme, port and path. Only TCP port 443 is available.
+
+```bash
+t3-pod --tailnet nas.example-tailnet.ts.net --tailnet work.example-tailnet.ts.net
+```
+
+1. Review the access summary. Include any other launch options you want
+   to keep. A plain `t3-pod` reuses the [saved options](remember-launch-options.md).
+   Turning tailnet access on or off recreates a kept container, losing
+   packages installed in it.
+2. On first use, follow the terminal link or scan the QR code. Sign in to
+   the intended tailnet and arrange device approval if required. The
+   device name starts with `t3-pod-` followed by the pod name. You have
+   two minutes. If it times out, run the launch again.
+3. Use the full Serve URL, for example `https://nas.example-tailnet.ts.net`,
+   and complete T3 pairing with the remote server. Choose the connection
+   according to who should use it.
+
+   - **For agents**, link the remote environment to the T3 server in the
+     pod. The server connects through the pod's HTTPS proxy.
+   - **For yourself**, add the environment in the T3 window. The window
+     connects directly to the remote T3 over a fixed relay. A window
+     opened later with `t3-pod window` has the same grants.
+
+A grant supplies network access. You still need the remote server's T3
+pairing details. If a name is rejected, check that the device can see
+that exact peer on the selected tailnet. If the Tailscale container
+stops, the rest of the pod stays up. Restart the session to reconnect.
+
+## Check or withdraw access
+
+`t3-pod status` shows granted names for the running session or next launch.
+The grants are separate from `--allow`, `https --set` and `https --agents-only`.
+For an emergency stop, run `t3-pod https --deny-all` on the host. This also
+closes existing tailnet tunnels in the window and pod. Removing the last
+HTTPS rule has the same effect. Restoring a nonempty or unrestricted policy
+allows the grants again. This does not undo remote commands already sent.
+
+To drop a peer, stop the session and launch with the complete set of
+options you still want. For example, `t3-pod --dedicated` replaces all saved
+launch flags and starts the dedicated image without a tailnet. The private
+identity stays in `~/.local/share/t3-pod/<key>/tailscale/` for later use.
+
+To sign out permanently, stop the session, remove the matching device
+in the Tailscale admin console and run `t3-pod reset` in the project folder.
+Reset deletes the local identity, saved options and kept container. It
+cannot remove the device from the tailnet or revoke T3 pairings. Revoke
+those separately on the remote T3 servers.

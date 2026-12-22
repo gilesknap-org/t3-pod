@@ -18,10 +18,14 @@ does not allow agent APIs.
 To grant a different port use an exact name, for example
 `--allow example.org example.org:8443`. This permits both 443 and 8443.
 A bare name or wildcard covers only 443. A port-qualified name covers
-only that port. Ports 22 and 23 remain blocked. Each tunnel still requires
+only that port. Ports 22 and 23 remain blocked. Each public tunnel still requires
 public IPv4 answers and passes the same route checks. CONNECT carries
 arbitrary bytes, so grant only trusted services. Plain HTTP proxy requests
 are refused.
+
+[Tailnet grants](tailnet.md) are separate from the public list. They remain
+available with a narrowed list, including `--agents-only`. An empty list
+(`--deny-all` or removing the last rule) cuts them off too.
 
 ## Change the policy of a running workspace
 
