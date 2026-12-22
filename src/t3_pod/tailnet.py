@@ -11,10 +11,7 @@ from typing import Any, cast
 
 from .endpoint import Endpoint
 
-IMAGE = (
-    "docker.io/tailscale/tailscale:v1.98.4@sha256:"
-    "25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0"
-)
+IMAGE = "docker.io/tailscale/tailscale:v1.98.4@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0"  # noqa: E501
 CLI = ("tailscale", "--socket=/tmp/tailscaled.sock")
 # Keep stdin attached to the launcher. Even a crash closes its write end,
 # ending the shell and the --rm container. Never start a TCP proxy here:
