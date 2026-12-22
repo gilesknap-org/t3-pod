@@ -352,4 +352,4 @@ def test_tailnet_status(project: Path, capsys: pytest.CaptureFixture[str]):
         control.command(folder, "set", [])
         rows = run(project, capsys)
         assert rows["HTTPS"] == [settings.DENIED]
-        assert rows["Tailnet"] == [other]
+        assert rows["Tailnet"] == [other + " (blocked: all HTTPS denied)"]

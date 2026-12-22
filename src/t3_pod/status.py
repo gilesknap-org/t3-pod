@@ -21,7 +21,7 @@ from .runtime import (
     pods,
     provider_sources,
 )
-from .settings import https, resolve_launch
+from .settings import DENIED, https, resolve_launch
 from .terminal import display, display_path, style
 
 if TYPE_CHECKING:
@@ -101,7 +101,9 @@ def network(
             outbound.append(text if limits else f"{text} on all ports")
     rows: Rows = [("HTTPS", rules), ("TCP", outbound), ("Port forwards", ports)]
     if tailnet:
-        rows.append(("Tailnet", tailnet))
+        # The broker refuses every peer while no HTTPS destination is allowed.
+        blocked = " (blocked: all HTTPS denied)" if rules == [DENIED] else ""
+        rows.append(("Tailnet", [peer + blocked for peer in tailnet]))
     return rows
 
 

@@ -179,8 +179,9 @@ def test_unavailable(tmp_path: Path, stage: str, capsys: pytest.CaptureFixture[s
         assert calls.call_args.args[0][-1] == CID
         assert calls.call_args.args[0][1] == "rm"
         warning = capsys.readouterr().err
-        assert "without tailnet access" in warning and "Launch again" in warning
-        assert "podman" not in warning and CID not in warning
+        assert "without tailnet access" in warning and "aunch again" in warning
+        assert (f"podman pull {tailnet.IMAGE}" in warning) is (stage == "start")
+        assert CID not in warning
 
 
 def test_no_dns_fallback_when_unavailable(tmp_path: Path):

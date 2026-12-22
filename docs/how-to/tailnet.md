@@ -50,6 +50,10 @@ or times out, t3-pod warns you and continues without tailnet access for
 that session. If the launcher cannot verify shields up, route acceptance
 off and an empty Serve configuration, it stops the whole launch.
 
+The first launch downloads the Tailscale image from Docker Hub. If the site
+blocks Docker Hub, the container cannot start. The warning gives a
+`podman pull` command that shows the reason.
+
 If a granted name is missing from the peer list, t3-pod names it in a
 warning. Other peers still work. Check the spelling and the device's
 access to that peer. The broker checks the current peer list before every
@@ -64,9 +68,10 @@ and launch again to reconnect or sign in again.
 `t3-pod status` shows granted names and ports for the running session or next launch.
 The grants are separate from `--allow`, `https --set` and `https --agents-only`.
 For an emergency stop, run `t3-pod https --deny-all` on the host. This also
-closes existing tailnet tunnels in the window and pod. Removing the last
-HTTPS rule has the same effect. Restoring a nonempty or unrestricted policy
-allows the grants again. This does not undo remote commands already sent.
+closes existing tailnet tunnels in the window and pod, and status marks the
+peers as blocked. Removing the last HTTPS rule has the same effect. Restoring
+a nonempty or unrestricted policy allows the grants again. This does not undo
+remote commands already sent.
 
 To add or drop a peer or change a port, stop the session and launch
 with the complete set of options you want. For example,

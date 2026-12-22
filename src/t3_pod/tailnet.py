@@ -201,14 +201,13 @@ def session(state: Path, name: str, grants: list[str]):
             raise
         except (OSError, ValueError, subprocess.SubprocessError):
             stack.close()
-            reason = (
-                "sign-in or service unavailable"
-                if node
-                else "container failed to start"
-            )
+            reason, retry = "sign-in or service unavailable", "Launch again to retry."
+            if not node:
+                reason = "container failed to start"
+                retry = f"Check that this works, then launch again: podman pull {IMAGE}"
             print(
                 f"Warning: Tailscale {reason}. Continuing without tailnet access. "
-                "Launch again to retry.",
+                f"{retry}",
                 file=sys.stderr,
             )
             node = None
