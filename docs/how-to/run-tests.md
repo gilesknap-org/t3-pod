@@ -13,6 +13,7 @@ uv run pyright src tests
 uv run pre-commit run --all-files
 uv run --locked t3-pod build
 uv run --locked python -m tests.relay_smoke dedicated default
+uv run --locked python -m tests.tailnet_smoke
 uv run --locked python -m tests.providers
 uv run --locked python -m tests.smoke
 ```
@@ -30,6 +31,11 @@ open connection and, in the default profile, a reused container. Choose
 `dedicated` or `devcontainer` and `default` or `strict`; the devcontainer
 run also uses the image's `ssh`, `telnet` and `nc`. Run it from a folder that
 allows executables, not `/tmp`.
+
+The offline tailnet smoke test needs the pinned Tailscale image in local
+Podman storage. With networking disabled and disposable state, it checks
+for TCP listeners and Serve configuration, then checks container removal
+on normal exit and after killing the launcher. It never signs in.
 
 The offline provider test runs two workspaces against a disposable
 profile. It checks Claude skill discovery, concurrent writes, file
