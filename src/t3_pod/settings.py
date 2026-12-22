@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, cast
 
 from . import relay
-from .proxy import parse_allowed
+from .proxy import parse_allowed, valid_host, valid_port
 from .terminal import ask, detail, display, heading
 
 if TYPE_CHECKING:
@@ -32,6 +32,7 @@ RECORD = "options.json"
 @dataclasses.dataclass
 class LaunchOptions:
     allow: list[str] | None = None
+    tailnet: list[str] = dataclasses.field(default_factory=list[str])
     allow_ip: list[str] = dataclasses.field(default_factory=list[str])
     forward: list[str] = dataclasses.field(default_factory=list[str])
     mount: list[str] = dataclasses.field(default_factory=list[str])
@@ -79,10 +80,30 @@ def normalize(options: LaunchOptions) -> LaunchOptions:
         return list(dict.fromkeys(str(Path(v).expanduser().absolute()) for v in values))
 
     allow = parse_allowed(options.allow)
+    tailnet: set[str] = set()
+    for value in options.tailnet:
+        host, sep, port = value.lower().partition(":")
+        if not sep:
+            port = "443"
+        if not (
+            value.isascii()
+            and valid_host(host)
+            and host.endswith(".ts.net")
+            and host.count(".") == 3
+        ):
+            raise ValueError(
+                f"Expected a full Tailscale name (NAME.TAILNET.ts.net): {value!r}"
+            )
+        if not valid_port(port):
+            raise ValueError(
+                f"Invalid Tailscale port in {value!r} (22 and 23 are blocked)"
+            )
+        tailnet.add(f"{host}:{port}")
     env = options.env_file
     return dataclasses.replace(
         options,
         allow=None if allow is None else sorted(allow),
+        tailnet=sorted(tailnet),
         allow_ip=list(dict.fromkeys(map(relay.key, options.allow_ip))),
         forward=list(
             dict.fromkeys(
@@ -208,6 +229,7 @@ def access(options: LaunchOptions, context: list[str]) -> list[str]:
         "Strict" if options.strict else "Root with a kept writable system",
         *context,
     ]
+    lines += [f"Tailnet to {grant}" for grant in options.tailnet]
     lines += [f"TCP to {value}" for value in options.allow_ip]
     lines += [f"Pod forward {value}" for value in options.forward]
     lines += [f"Read-only mount {value!r}" for value in options.mount]

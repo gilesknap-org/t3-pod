@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import __version__, hardening, relay
+from . import __version__, hardening, relay, tailnet
 from .control import Control, address
 from .github import GitHub
 from .gitlab import GitLab
@@ -217,6 +217,7 @@ def provider_mounts(
     if env_file is not None:
         if (
             env_file.resolve() != env_file
+            or env_file.is_relative_to(STATE.resolve())
             or not env_file.is_file()
             or env_file.stat().st_nlink != 1
             or any(c in str(env_file) for c in ',\n"')
@@ -227,6 +228,8 @@ def provider_mounts(
         return mounts
     if (
         profile.resolve() != profile
+        or profile.is_relative_to(STATE.resolve())
+        or STATE.resolve().is_relative_to(profile)
         or any(c in str(profile) for c in ',\n"')
         or project.is_relative_to(profile)
         or profile.is_relative_to(project)
@@ -407,6 +410,7 @@ class Workspace:
         self.devcontainer: Plan | None = None
         # --strict, for both the dedicated image and devcontainers.
         self.strict = False
+        self.tailnet: list[str] = []
         self.volume = self.name + "-threads"
         # As in VS Code: same-named clones share T3 and provider history.
         self.folder = f"/workspaces/{self.project.name}"
@@ -602,6 +606,14 @@ class Workspace:
             podman("rm", "--ignore", "-f", "-t", "5", self.name)
             (self.state / "launch.json").unlink(missing_ok=True)
             (self.state / "options.json").unlink(missing_ok=True)
+            tailnet.cleanup(self.state)
+            identity = self.state / "tailscale"
+            if identity.exists():
+                shutil.rmtree(identity)
+                print(
+                    "Forgot Tailscale identity. Remove the device in the "
+                    "Tailscale admin console."
+                )
 
     @contextlib.contextmanager
     def verification(
@@ -642,6 +654,23 @@ class Workspace:
             (bridge / "verify.json").write_text(json.dumps(settings))
             yield
 
+    @property
+    def bridge(self) -> Path:
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        return Path(runtime, "t3-pod", self.state.name)
+
+    def managed_policy(self, bridge: Path, *, devcontainer: bool) -> Path:
+        settings = json.loads((Path(__file__).parent / "image/policy.json").read_text())
+        settings["limits"]["linkedEnvironments"] = bool(self.tailnet)
+        if devcontainer:
+            instances = settings["limits"]["providers"]["instances"]
+            instances["claudeAgent"]["binaryPath"] = "/t3pod/usr/local/bin/claude"
+            instances["codex"]["binaryPath"] = "/t3pod/opt/codex/bin/codex"
+        # A changed bind source also invalidates a kept devcontainer.
+        policy = bridge / ("linked-policy.json" if self.tailnet else "policy.json")
+        policy.write_text(json.dumps(settings))
+        return policy
+
     @contextlib.contextmanager
     def session(
         self,
@@ -659,16 +688,24 @@ class Workspace:
                 raise ValueError(
                     "Session running. Use shell, window, verify or stop."
                 ) from None
+            # A crash can leave the kept ID's grant directory behind. Never
+            # carry grants over or let stale sockets block the new session.
+            if self.record.exists():
+                stale = self.record.read_text()
+                if re.fullmatch("[a-f0-9]{64}", stale):
+                    shutil.rmtree(self.state / stale, ignore_errors=True)
             # A kept container binds the same path at every start. The state
             # directory can be on NFS, which keep-id bind sources cannot reach.
-            runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-            bridge = Path(runtime, "t3-pod", self.state.name)
+            bridge = self.bridge
             bridge.parent.mkdir(mode=0o700, exist_ok=True)
             shutil.rmtree(bridge, ignore_errors=True)
             policy = Policy(allowed)
             with (
+                tailnet.session(self.state, self.pod_name, self.tailnet) as node,
                 self.verification(bridge, policy, profile, env_file),
-                Broker(bridge / "proxy", policy) as broker,
+                Broker(
+                    bridge / "proxy", policy, node, reserve_tailnet=bool(self.tailnet)
+                ) as broker,
                 serving(broker),
                 (
                     self.devcontainer.container(self, bridge, profile, env_file, mounts)
@@ -686,6 +723,8 @@ class Workspace:
                 relay.control(folder, tcp, forwards) as grants,
                 serving(grants),
             ):
+                if node:
+                    (folder / "tailnet").write_text("\n".join(self.tailnet))
                 if self.devcontainer:
                     (folder / "devcontainer").touch()
                 yield cid, broker, grants
@@ -701,6 +740,9 @@ class Workspace:
         image = workspace_image()
         binds = extra_mounts(mounts, self.project, profile, env_file)
         binds.extend(profile_mounts(profile, self.project, env_file))
+        if self.tailnet:
+            policy = self.managed_policy(bridge, devcontainer=False)
+            binds.append((policy, "/etc/t3code/policy.json", False))
         # Podman copies the rules into the container at create. The pod cannot
         # write the state directory.
         seccomp = self.state / "seccomp.json"

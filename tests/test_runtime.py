@@ -310,6 +310,7 @@ def test_installed_image():
     ):
         assert (image / name).is_file()
     policy = json.loads((image / "policy.json").read_text())
+    assert policy["limits"]["linkedEnvironments"] is False
     assert set(policy["limits"]["providers"]["allowedDrivers"]) == {
         "codex",
         "claudeAgent",
@@ -855,3 +856,83 @@ def test_neighbours_mount_the_folder(tmp_path: Path, monkeypatch: pytest.MonkeyP
     with (parent.state / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         assert [p["name"] for p in child.neighbours()] == ["work"]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_dedicated_tailnet_policy(workspace: Any, tmp_path: Path, strict: bool):
+    from t3_pod import runtime
+
+    info = config()
+    workspace.strict = strict
+    info["Mounts"][0].update(
+        Source=str(workspace.project), Destination=workspace.folder
+    )
+    info["Mounts"][1]["Source"] = str(tmp_path)
+    info["Mounts"][2]["Name"] = workspace.volume
+    info["HostConfig"]["SecurityOpt"].append(
+        f"seccomp={workspace.state / 'seccomp.json'}"
+    )
+    if not strict:
+        info["Config"]["User"] = "0:0"
+        info["EffectiveCaps"] = info["BoundingCaps"] = [
+            "CAP_" + c for c in hardening.CAPS
+        ]
+        info["HostConfig"].update(
+            ReadonlyRootfs=False, UsernsMode="", IDMappings=None, Tmpfs={}
+        )
+    policy = tmp_path / "linked-policy.json"
+    target = "/etc/t3code/policy.json"
+    workspace.tailnet = ["nas.example-tailnet.ts.net:443"]
+
+    def podman(*args: str):
+        return (
+            json.dumps([info]) if args[-2:] == ("inspect", info["Id"]) else info["Id"]
+        )
+
+    with (
+        patch.object(runtime, "podman", side_effect=podman),
+        patch.object(runtime, "workspace_image", return_value="pinned"),
+        patch.object(hardening, "seccomp_profile", return_value="{}"),
+        patch.object(hardening, "apt"),
+        patch.object(hardening, "ready", return_value=True),
+        patch.object(workspace, "reuse", return_value=not strict) as reuse,
+    ):
+        with (
+            pytest.raises(ValueError, match="Unexpected container mounts"),
+            workspace.container(tmp_path, None, None, ()),
+        ):
+            pass
+        info["Mounts"].append(
+            {"Type": "bind", "Source": str(policy), "Destination": target, "RW": False}
+        )
+        with workspace.container(tmp_path, None, None, ()):
+            limits = json.loads(policy.read_text())["limits"]
+            assert limits["linkedEnvironments"] is True
+            assert (
+                limits["providers"]["instances"]["codex"]["binaryPath"]
+                == "/opt/codex/bin/codex"
+            )
+            assert [str(policy), target, False] in reuse.call_args.args[0]["mounts"]
+        workspace.tailnet = []
+        with (
+            pytest.raises(ValueError, match="Unexpected container mounts"),
+            workspace.container(tmp_path, None, None, ()),
+        ):
+            pass
+        assert reuse.call_args.args[0]["mounts"] == []
+
+
+def test_reset_forgets_private_identity(workspace: Any):
+    from t3_pod import runtime
+
+    folder = workspace.state / "tailscale"
+    folder.mkdir()
+    state = folder / "tailscaled.state"
+    state.touch()
+    with pytest.raises(ValueError):
+        provider_mounts(None, workspace.project, state)
+    with pytest.raises(ValueError):
+        provider_mounts(folder, workspace.project)
+    with patch.object(runtime, "podman"):
+        workspace.reset()
+    assert not folder.exists()

@@ -339,3 +339,17 @@ def test_not_running_devcontainer(project: Path, capsys: pytest.CaptureFixture[s
     (folder / "bashrc").unlink()
     settings.save(space, LaunchOptions(devcontainer=False), [])
     assert run(project, capsys)["Image"] == ["Dedicated t3-pod image"]
+
+
+def test_tailnet_status(project: Path, capsys: pytest.CaptureFixture[str]):
+    host = "nas.example-tailnet.ts.net"
+    settings.save(Workspace(project), LaunchOptions(tailnet=[host]), [])
+    assert run(project, capsys)["Tailnet"] == [host + ":443"]
+    with session(project, None) as (folder, _):
+        other = "work.example-tailnet.ts.net:8444"
+        (folder / "tailnet").write_text(other)
+        assert run(project, capsys)["Tailnet"] == [other]
+        control.command(folder, "set", [])
+        rows = run(project, capsys)
+        assert rows["HTTPS"] == [settings.DENIED]
+        assert rows["Tailnet"] == [other + " (blocked: all HTTPS denied)"]

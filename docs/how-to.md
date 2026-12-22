@@ -32,6 +32,7 @@ how-to/github-access
 how-to/gitlab-access
 how-to/mount-extra-paths
 how-to/https-policy
+how-to/tailnet
 how-to/tcp-relay
 ```
 
