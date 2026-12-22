@@ -60,7 +60,14 @@ def open_window(workspace: Workspace, ready: Callable[[], None] | None = None) -
     appearance = appearance_script(workspace.project)
     window.check()
     window.restrict(profile)
-    display = window.x_display(os.environ)
+    more = window.x_display(os.environ)
+    grants = workspace.state / cid / "tailnet"
+    hosts = grants.read_text().splitlines() if grants.exists() else []
+    ports = (n for n in range(7443, 65536) if n not in more)
+    peers = {host: next(ports) for host in hosts}
+    for host, number in peers.items():
+        more[number] = window.to_peer(workspace.bridge / "proxy", host)
+    needs_script = bool(appearance or peers)
     installed = threading.Event()
 
     def connect():
@@ -68,11 +75,11 @@ def open_window(workspace: Workspace, ready: Callable[[], None] | None = None) -
             raise ConnectionRefusedError
         return endpoint.connect()
 
-    route = connect if appearance else endpoint.connect
-    with window.Confined(3773, route, display) as confined:
-        command = window.browser_command(browser, profile, 3773)
+    route = connect if needs_script else endpoint.connect
+    with window.Confined(3773, route, more) as confined:
+        command = window.browser_command(browser, profile, 3773, tailnet=peers)
         url = browser_url(endpoint, profile, log)
-        if appearance:
+        if needs_script:
             # Chrome may start --app before CDP attaches. Force a cache miss so
             # even the first document waits for the script on the private pipe.
             base, sep, fragment = url.partition("#")
@@ -92,9 +99,9 @@ def open_window(workspace: Workspace, ready: Callable[[], None] | None = None) -
         def ended() -> bool:
             nonlocal reason, ready
             reason = endpoint.ended()
-            if appearance and not installed.is_set() and not reason:
+            if needs_script and not installed.is_set() and not reason:
                 if time.monotonic() >= deadline:
-                    raise window.BrowserError("Timed out installing browser appearance")
+                    raise window.BrowserError("Timed out installing browser scripts")
                 return False
             if ready and not reason:
                 if window.window_open(profile):
@@ -104,7 +111,9 @@ def open_window(workspace: Workspace, ready: Callable[[], None] | None = None) -
                     raise window.BrowserError("Timed out waiting for the browser")
             return reason is not None
 
-        control_pipe = links.configure(command, appearance, installed)
+        control_pipe = links.configure(
+            command, appearance, installed, online=bool(peers)
+        )
         status = confined.run(command, quiet=True, until=ended, control=control_pipe)
     # Say why, or the window just vanishes.
     if reason:

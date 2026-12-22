@@ -160,3 +160,70 @@ def test_broker(tmp_path: Path, node: Tailnet):
         dns.return_value = None
         connect(path, "private.example.org", 403).close()
         dns.assert_called_once_with("private.example.org", 443)
+
+
+def test_attached_window(
+    tmp_path: Path, node: Tailnet, monkeypatch: pytest.MonkeyPatch
+):
+    import socket
+    import tempfile
+
+    from t3_pod import cli, proxy, runtime, window
+
+    monkeypatch.setattr(runtime, "STATE", tmp_path / "state")
+    project = tmp_path / "repo"
+    project.mkdir()
+    space = runtime.Workspace(project)
+    grants = space.state / CID
+    grants.mkdir()
+    other = "work.example-tailnet.ts.net"
+    (grants / "tailnet").write_text(f"{HOST}\n{other}")
+    node.hosts = frozenset({HOST, other})
+    policy = proxy.Policy({"public.example.org"})
+    upstream, peer = socket.socketpair()
+
+    def run(confined: window.Confined, command: list[str], **kwargs: object):
+        assert set(confined.routes) == {3773, 7443, 7444, 7445}
+        assert (
+            f"--host-resolver-rules=MAP {HOST}:443 127.0.0.1:7444 , "
+            f"MAP {other}:443 127.0.0.1:7445 , MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
+        ) in command
+        assert "--remote-debugging-pipe" in command
+        assert "?t3-pod-launch=" in command[-1]
+        with confined.routes[7445]() as client:
+            client.settimeout(3)
+            peer.settimeout(3)
+            client.sendall(b"tls")
+            assert peer.recv(3) == b"tls"
+            policy.update("set", [])
+            assert client.recv(1) == peer.recv(1) == b""
+        with pytest.raises(ConnectionRefusedError):
+            confined.routes[7444]()
+        return 0
+
+    with tempfile.TemporaryDirectory() as directory:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", directory)
+        monkeypatch.setenv("DISPLAY", "localhost:1443")
+        monkeypatch.setenv("PATH", "")
+        space.bridge.mkdir(parents=True)
+        with (
+            peer,
+            proxy.Broker(space.bridge / "proxy", policy, node) as broker,
+            runtime.serving(broker),
+            patch.object(node, "dial", return_value=upstream) as dial,
+            patch.object(space, "current", return_value=CID),
+            patch.object(cli, "Endpoint"),
+            patch.object(cli, "appearance_script", return_value=""),
+            patch.object(cli, "browser_url", return_value="http://127.0.0.1:3773/"),
+            patch.object(cli, "signal"),
+            patch.object(window, "check"),
+            patch.object(window, "restrict"),
+            patch.object(window, "find_browser", return_value="chromium"),
+            patch.object(window.Confined, "run", run),
+        ):
+            assert cli.open_window(space) == 0
+            dial.assert_called_once_with(other)
+    assert (
+        "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
+        in window.browser_command("chromium", tmp_path, 3773)
+    )

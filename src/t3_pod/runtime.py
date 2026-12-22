@@ -654,6 +654,11 @@ class Workspace:
             (bridge / "verify.json").write_text(json.dumps(settings))
             yield
 
+    @property
+    def bridge(self) -> Path:
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        return Path(runtime, "t3-pod", self.state.name)
+
     def managed_policy(self, bridge: Path, *, devcontainer: bool) -> Path:
         settings = json.loads((Path(__file__).parent / "image/policy.json").read_text())
         settings["limits"]["linkedEnvironments"] = bool(self.tailnet)
@@ -685,8 +690,7 @@ class Workspace:
                 ) from None
             # A kept container binds the same path at every start. The state
             # directory can be on NFS, which keep-id bind sources cannot reach.
-            runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-            bridge = Path(runtime, "t3-pod", self.state.name)
+            bridge = self.bridge
             bridge.parent.mkdir(mode=0o700, exist_ok=True)
             shutil.rmtree(bridge, ignore_errors=True)
             policy = Policy(allowed)

@@ -4,7 +4,7 @@
 The only network listener there is loopback, relayed over a private Unix
 socket to podman exec in the inspected workspace. The preflight uses a
 short-lived local test listener instead. No application port gets published.
-A TCP display, as ``ssh -X`` sets, gets a second relay, to the display.
+A TCP display and granted tailnet peers each get a fixed relay.
 """
 
 import contextlib
@@ -108,6 +108,29 @@ def to_socket(path: str) -> Connect:
             s.close()
             raise
         return s
+
+    return connect
+
+
+def to_peer(proxy: Path, host: str) -> Connect:
+    """Use the session broker so deny-all cuts off attached windows too."""
+
+    def connect() -> socket.socket:
+        client = to_socket(str(proxy))()
+        try:
+            client.settimeout(30)
+            client.sendall(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode("ascii"))
+            with client.makefile("rb") as response:
+                if (
+                    not response.readline().startswith(b"HTTP/1.1 200 ")
+                    or response.readline() != b"\r\n"
+                ):
+                    raise ConnectionRefusedError
+            client.settimeout(None)
+            return client
+        except BaseException:
+            client.close()
+            raise
 
     return connect
 
@@ -412,15 +435,24 @@ def window_open(profile: Path) -> bool:
 
 
 def browser_command(
-    browser: str, profile: Path, port: int, wayland: bool = False
+    browser: str,
+    profile: Path,
+    port: int,
+    wayland: bool = False,
+    tailnet: Mapping[str, int] | None = None,
 ) -> list[str]:
+    # Keep the original host for TLS and route only the connection.
+    named = "".join(
+        f"MAP {host}:443 127.0.0.1:{number} , "
+        for host, number in (tailnet or {}).items()
+    )
     return [
         browser,
         *(["--ozone-platform=wayland"] if wayland else []),
         f"--user-data-dir={profile}",
         # A proxy from the environment is out of reach in the namespace.
         "--no-proxy-server",
-        "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+        f"--host-resolver-rules={named}MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-sync",

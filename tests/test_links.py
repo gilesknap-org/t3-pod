@@ -457,3 +457,22 @@ capture.pointerdown({isTrusted:true, button:0, target:canvas});
 capture.pointerup({isTrusted:true, button:0, eventPhase:2, target:canvas});
 assert(!blank());
 """)
+
+
+@pytest.mark.parametrize("online", [False, True])
+@pytest.mark.parametrize("appearance", ["", "seed()"])
+def test_online_only_with_tailnet(online: bool, appearance: str):
+    sent: list[links.Message] = []
+    installed = threading.Event()
+    pipe = links.Links(sent.append, None, appearance, installed, online)
+    pipe.handle({"method": "Target.attachedToTarget", "params": {"sessionId": "page"}})
+    scripts = [
+        msg for msg in sent if msg["method"] == "Page.addScriptToEvaluateOnNewDocument"
+    ]
+    assert len(scripts) == int(online) + int(bool(appearance))
+    if online:
+        assert scripts[-1]["params"] == {"source": links.ONLINE, "runImmediately": True}
+        assert '"onLine"' in links.ONLINE and '"offline"' in links.ONLINE
+        assert not installed.is_set()
+        pipe.handle({"id": scripts[-1]["id"], "result": {"identifier": "ok"}})
+        assert installed.is_set()
