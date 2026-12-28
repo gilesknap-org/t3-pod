@@ -48,5 +48,19 @@
       ],
       "enabled": false
     }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update the Tailscale container tag and digest together",
+      "managerFilePatterns": [
+        "/^src\\/t3_pod\\/tailnet\\.py$/"
+      ],
+      "matchStrings": [
+        "(?<depName>docker\\.io/tailscale/tailscale):(?<currentValue>v\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    }
   ]
 }

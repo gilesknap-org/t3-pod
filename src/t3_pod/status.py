@@ -21,7 +21,7 @@ from .runtime import (
     pods,
     provider_sources,
 )
-from .settings import https, resolve_launch
+from .settings import DENIED, https, resolve_launch
 from .terminal import display, display_path, style
 
 if TYPE_CHECKING:
@@ -82,7 +82,9 @@ def show_pods(stream: TextIO) -> None:
         print(line.rstrip(), file=stream)
 
 
-def network(rules: list[str], grants: list[str], forwards: list[str]) -> Rows:
+def network(
+    rules: list[str], grants: list[str], forwards: list[str], tailnet: list[str]
+) -> Rows:
     """Network rows. A grant is HOST[:PORTS], then any note after a space."""
     outbound: list[str] = []
     ports: list[str] = []
@@ -97,7 +99,12 @@ def network(rules: list[str], grants: list[str], forwards: list[str]) -> Rows:
             ports.append(f"Host {text} -> pod {text}")
         else:
             outbound.append(text if limits else f"{text} on all ports")
-    return [("HTTPS", rules), ("TCP", outbound), ("Port forwards", ports)]
+    rows: Rows = [("HTTPS", rules), ("TCP", outbound), ("Port forwards", ports)]
+    if tailnet:
+        # The broker refuses every peer while no HTTPS destination is allowed.
+        blocked = " (blocked: all HTTPS denied)" if rules == [DENIED] else ""
+        rows.append(("Tailnet", [peer + blocked for peer in tailnet]))
+    return rows
 
 
 def profile(strict: bool) -> str:
@@ -157,6 +164,8 @@ def live(workspace: "Workspace") -> Rows:
         folder = workspace.state / cid
         info = json.loads(podman(*hardening.QUIET, "container", "inspect", cid))[0]
         rules = control.command(folder, "list", [])
+        peers = folder / "tailnet"
+        tailnet = peers.read_text().splitlines() if peers.exists() else []
         grants, forwards = listed("list"), listed("forward")
         gitlab = control.command(folder, "gitlab", ["list"])
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -179,7 +188,7 @@ def live(workspace: "Workspace") -> Rows:
         ("Session", ["Running. This is the access in force now."]),
         ("Image", [image]),
         ("Profile", [profile(info["HostConfig"]["ReadonlyRootfs"])]),
-        *network(https(rules), grants, forwards),
+        *network(https(rules), grants, forwards, tailnet),
         *mounts(info, workspace.name),
         ("GitHub", github),
         ("GitLab", sorted(gitlab or ())),
@@ -247,7 +256,7 @@ def planned(workspace: "Workspace") -> Rows:
         ("Next launch", [f"Would use the following ({origin}, plus host defaults)"]),
         ("Image", [image]),
         ("Profile", [profile(options.strict)]),
-        *network(https(options.allow), grants, options.forward),
+        *network(https(options.allow), grants, options.forward, options.tailnet),
         ("Read/write", writable),
         ("Read-only", readonly),
         ("t3-pod's own", ["Broker sockets, tools and T3 threads: added at launch"]),

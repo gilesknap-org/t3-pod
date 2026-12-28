@@ -12,6 +12,8 @@ import threading
 from pathlib import Path
 from typing import cast
 
+from .tailnet import Tailnet
+
 
 def routes():
     rows = json.loads(
@@ -93,7 +95,13 @@ class Policy:
         self.launch = allowed
         self.rules = allowed
         self.lock = threading.Lock()
-        self.active: dict[socket.socket, str] = {}
+        # None identifies a separate tailnet grant, subject only to deny-all.
+        self.active: dict[socket.socket, str | None] = {}
+
+    def permits(self, authority: str | None) -> bool:
+        if authority is None:
+            return self.rules != set()
+        return bool(destination(authority, self.rules))
 
     def update(self, action: str, values: list[str]) -> set[str] | None:
         rules = parse_allowed(values)
@@ -111,7 +119,7 @@ class Policy:
             else:
                 raise ValueError("Invalid policy command")
             for sock, authority in self.active.items():
-                if not destination(authority, self.rules):
+                if not self.permits(authority):
                     with contextlib.suppress(OSError):
                         sock.shutdown(socket.SHUT_RDWR)
             return self.rules
@@ -121,12 +129,12 @@ class Policy:
             return destination(authority, self.rules)
 
     @contextlib.contextmanager
-    def track(self, host: str, upstream: socket.socket, port: int = 443):
-        authority = f"{host}:{port}"
+    def track(self, host: str | None, upstream: socket.socket, port: int = 443):
+        authority = f"{host}:{port}" if host is not None else None
         # Recheck after DNS/connect. Keep a descriptor across TLS wrapping.
         with upstream.dup() as handle:
             with self.lock:
-                if not destination(authority, self.rules):
+                if not self.permits(authority):
                     raise ValueError("Destination withdrawn")
                 self.active[handle] = authority
             try:
@@ -176,18 +184,24 @@ class Connect(socketserver.BaseRequestHandler):
                 ):
                     sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
                     return
-                policy = cast(Broker, self.server).policy
+                broker = cast(Broker, self.server)
+                policy = broker.policy
                 for _ in range(64):
                     if src.readline(4096) == b"\r\n":
                         break
                 else:
                     return
-                authority = line[1].decode("ascii")
+                authority = line[1].decode("ascii").lower()
+                name, _, service = authority.partition(":")
+                if name.endswith(".ts.net") and broker.reserve_tailnet:
+                    # Never fall back to public DNS, even for an explicit --allow.
+                    broker.connect_peer(sock, authority, service)
+                    return
                 host = policy.check(authority)
                 if not host:
                     sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
                     return
-                port = int(authority.partition(":")[2])
+                port = int(service)
                 target = resolve(host, port)
                 if not target or not policy.check(authority):
                     sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
@@ -207,6 +221,41 @@ class Broker(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
     request_queue_size = 32
 
-    def __init__(self, path: Path, policy: Policy):
+    def __init__(
+        self,
+        path: Path,
+        policy: Policy,
+        tailnet: Tailnet | None = None,
+        *,
+        reserve_tailnet: bool = False,
+    ):
+        self.reserve_tailnet = reserve_tailnet or tailnet is not None
+        self.tailnet_slots = threading.BoundedSemaphore(64)
+        self.tailnet = tailnet
         self.policy = policy
         super().__init__(str(path), Connect)
+
+    def connect_peer(self, sock: socket.socket, authority: str, port: str) -> None:
+        node = self.tailnet
+        if (
+            node is None
+            or authority not in node.grants
+            or not valid_port(port)
+            or not self.policy.permits(None)
+        ):
+            sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+            return
+        # Include the peer lookup and dial in the same limit as open tunnels.
+        with contextlib.ExitStack() as stack:
+            if not self.tailnet_slots.acquire(blocking=False):
+                sock.sendall(b"HTTP/1.1 503 Service Unavailable\r\n\r\n")
+                return
+            stack.callback(self.tailnet_slots.release)
+            try:
+                upstream = node.dial(authority)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                sock.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+                return
+            with upstream, self.policy.track(None, upstream):
+                sock.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                tunnel(sock, upstream)

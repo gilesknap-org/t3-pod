@@ -30,6 +30,7 @@ def test_grouped_help(capsys: pytest.CaptureFixture[str]):
     assert "Workspace\n  window" in help_text
     assert "COMMAND --help for details)\n  https" in help_text
     assert "Network at launch:" in help_text
+    assert "Tailscale identity" in help_text
     assert "Container and files:" in help_text
     assert "Provider settings:" in help_text
     assert "t3-pod --isolated claude" in help_text

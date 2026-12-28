@@ -60,7 +60,14 @@ def open_window(workspace: Workspace, ready: Callable[[], None] | None = None) -
     appearance = appearance_script(workspace.project)
     window.check()
     window.restrict(profile)
-    display = window.x_display(os.environ)
+    more = window.x_display(os.environ)
+    path = workspace.state / cid / "tailnet"
+    grants = path.read_text().splitlines() if path.exists() else []
+    ports = (n for n in range(7443, 65536) if n not in more)
+    peers = {grant: next(ports) for grant in grants}
+    for grant, number in peers.items():
+        more[number] = window.to_peer(workspace.bridge / "proxy", grant)
+    needs_script = bool(appearance or peers)
     installed = threading.Event()
 
     def connect():
@@ -68,11 +75,11 @@ def open_window(workspace: Workspace, ready: Callable[[], None] | None = None) -
             raise ConnectionRefusedError
         return endpoint.connect()
 
-    route = connect if appearance else endpoint.connect
-    with window.Confined(3773, route, display) as confined:
-        command = window.browser_command(browser, profile, 3773)
+    route = connect if needs_script else endpoint.connect
+    with window.Confined(3773, route, more) as confined:
+        command = window.browser_command(browser, profile, 3773, tailnet=peers)
         url = browser_url(endpoint, profile, log)
-        if appearance:
+        if needs_script:
             # Chrome may start --app before CDP attaches. Force a cache miss so
             # even the first document waits for the script on the private pipe.
             base, sep, fragment = url.partition("#")
@@ -92,9 +99,9 @@ def open_window(workspace: Workspace, ready: Callable[[], None] | None = None) -
         def ended() -> bool:
             nonlocal reason, ready
             reason = endpoint.ended()
-            if appearance and not installed.is_set() and not reason:
+            if needs_script and not installed.is_set() and not reason:
                 if time.monotonic() >= deadline:
-                    raise window.BrowserError("Timed out installing browser appearance")
+                    raise window.BrowserError("Timed out installing browser scripts")
                 return False
             if ready and not reason:
                 if window.window_open(profile):
@@ -104,7 +111,9 @@ def open_window(workspace: Workspace, ready: Callable[[], None] | None = None) -
                     raise window.BrowserError("Timed out waiting for the browser")
             return reason is not None
 
-        control_pipe = links.configure(command, appearance, installed)
+        control_pipe = links.configure(
+            command, appearance, installed, online=bool(peers)
+        )
         status = confined.run(command, quiet=True, until=ended, control=control_pipe)
     # Say why, or the window just vanishes.
     if reason:
@@ -275,6 +284,10 @@ def prepare(workspace: Workspace, opts: object, yes: bool) -> Prepared | None:
                     "Installed packages and system changes persist between launches."
                 )
         detail(f"HTTPS destinations: {hosts(options.allow)}")
+        for target in options.tailnet:
+            detail(f"Tailnet to {target} from the pod and window")
+        if options.tailnet:
+            detail("Anyone controlling the pod can use linked T3 environments.")
         for grant in tcp:
             ports = "" if grant.ports else " on all ports"
             detail(f"TCP to {grant}{ports}, connected from this host")
@@ -388,6 +401,7 @@ def supervise(
     command: list[str] | None,
     ready: Callable[[], None] | None = None,
 ) -> int:
+    workspace.tailnet = p.options.tailnet
     with workspace.session(
         p.allowed, p.profile, p.env_file, p.mounts, p.tcp, tuple(p.options.forward)
     ) as (
@@ -498,7 +512,7 @@ COMMANDS = {
         "list": "List every pod by name, with its folder and grants",
         "verify": "Check sandbox isolation and network access",
         "stop": "End the session",
-        "reset": "Remove the container and saved launch options",
+        "reset": "Remove the container, saved options and Tailscale identity",
         "build": "Build the dedicated image locally",
     },
     "Access (use COMMAND --help for details)": {
@@ -662,6 +676,13 @@ def main(args: Sequence[str] | None = None) -> int:
             help="limit HTTPS to names, host:port or *.suffix rules",
         )
         network.add_argument(
+            "--tailnet",
+            action="append",
+            default=[],
+            metavar="HOST[:PORT]",
+            help="allow NAME.TAILNET.ts.net (port 443 by default, repeatable)",
+        )
+        network.add_argument(
             "--forward",
             action="append",
             default=[],
@@ -781,6 +802,8 @@ def main(args: Sequence[str] | None = None) -> int:
             opts.devcontainer or opts.strict or opts.dedicated or opts.writable_parent
         ) and opts.command not in launching:
             parser.error("image and profile options apply at launch only")
+        if opts.tailnet and opts.command not in launching:
+            parser.error("--tailnet applies only when starting a workspace")
         if opts.forward and opts.command not in launching:
             parser.error("--forward applies only when starting a workspace")
         if (opts.allow or opts.allow_ip) and opts.command not in launching:

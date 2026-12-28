@@ -607,12 +607,7 @@ class Plan:
                 skill.mkdir()
                 (skill / "SKILL.md").symlink_to(f"{SKILLS}/{name}/SKILL.md")
                 binds.append((skill, f"/etc/claude-code/.claude/skills/{name}", False))
-        policy = bridge / "policy.json"
-        settings = json.loads((Path(__file__).parent / "image/policy.json").read_text())
-        instances = settings["limits"]["providers"]["instances"]
-        instances["claudeAgent"]["binaryPath"] = "/t3pod/usr/local/bin/claude"
-        instances["codex"]["binaryPath"] = "/t3pod/opt/codex/bin/codex"
-        policy.write_text(json.dumps(settings))
+        policy = workspace.managed_policy(bridge, devcontainer=True)
         volume = workspace.name + "-devcontainer-threads"
         home = self.home
         run = [f"--name={self.name}", *hardening.run_args(self.strict)]
@@ -825,7 +820,9 @@ def plan(workspace: "Workspace", writable_parent: bool = False) -> Plan:
                 f"Devcontainer mount {str(source)!r} exposes sockets that control "
                 "your host session or other t3-pod sessions."
             )
-        if any(Path(p).resolve().is_relative_to(source) for p in private):
+        if source.is_relative_to(STATE.resolve()) or any(
+            Path(p).resolve().is_relative_to(source) for p in private
+        ):
             raise ValueError(
                 f"Devcontainer mount {str(source)!r} contains your home, "
                 "terminal-config, t3-pod state or runtime folder, even read-only. "

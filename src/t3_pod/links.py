@@ -254,6 +254,16 @@ def open_outside(opener: str, url: str) -> None:
         threading.Thread(target=child.wait, daemon=True).start()
 
 
+# Chromium sees only loopback and reports offline. T3 then never opens
+# its live connections to environments paired in this window.
+ONLINE = """
+if (location.origin === "http://127.0.0.1:3773") {
+  Object.defineProperty(Navigator.prototype, "onLine", {get: () => true});
+  addEventListener("offline", event => event.stopImmediatePropagation(), true);
+}
+"""
+
+
 class Links:
     def __init__(
         self,
@@ -261,7 +271,9 @@ class Links:
         show: Callable[[str], None] | None,
         appearance: str = "",
         installed: threading.Event | None = None,
+        online: bool = False,
     ):
+        self.online = online
         self.installed = installed
         self.registration: int | None = None
         self.appearance = appearance
@@ -311,6 +323,14 @@ class Links:
                     worldName="t3-pod-appearance",
                     runImmediately=True,
                 )
+            if self.online:
+                self.call(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    session,
+                    source=ONLINE,
+                    runImmediately=True,
+                )
+            if self.appearance or self.online:
                 target = params.get("targetInfo", {})
                 if self.registration is None and not target.get("openerId"):
                     self.registration = self.counter
@@ -415,6 +435,7 @@ def serve(
     show: Callable[[str], None] | None,
     appearance: str = "",
     installed: threading.Event | None = None,
+    online: bool = False,
 ) -> None:
     """Read and write NUL-delimited CDP messages until Chromium exits."""
 
@@ -423,7 +444,7 @@ def serve(
         while data:
             data = data[os.write(write, data) :]
 
-    links = Links(send, show, appearance, installed)
+    links = Links(send, show, appearance, installed, online)
     buffer = b""
     try:
         links.start()
@@ -439,9 +460,13 @@ def serve(
 
 
 def configure(
-    command: list[str], appearance: str = "", installed: threading.Event | None = None
+    command: list[str],
+    appearance: str = "",
+    installed: threading.Event | None = None,
+    *,
+    online: bool = False,
 ) -> Callable[[int, int], None] | None:
-    """Use the private pipe for desktop links or configured appearance."""
+    """Use the private pipe for desktop links and startup scripts."""
     opener = shutil.which("xdg-open")
     if not opener:
         print(
@@ -449,7 +474,7 @@ def configure(
             "copy its address into your browser.",
             file=sys.stderr,
         )
-        if not appearance:
+        if not appearance and not online:
             return None
     command.insert(1, "--remote-debugging-pipe")
     return partial(
@@ -457,4 +482,5 @@ def configure(
         show=partial(open_outside, opener) if opener else None,
         appearance=appearance,
         installed=installed,
+        online=online,
     )

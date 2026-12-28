@@ -5,7 +5,7 @@ t3-pod remembers each project's launch options, so a plain `t3-pod` or
 
 ## Per project
 
-The launch options are `--allow`, `--allow-ip`, `--forward`, `--mount`, `--mount-rw`,
+The launch options are `--allow`, `--tailnet`, `--allow-ip`, `--forward`, `--mount`, `--mount-rw`,
 `--devcontainer`/`--dedicated`, `--strict`, `--writable-parent`,
 `--isolated`, `--config-profile`, `--env-file`, `--no-env-file` and
 `--no-gh-auth`. Your answer to the devcontainer question is remembered too;
