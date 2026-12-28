@@ -609,6 +609,12 @@ class Workspace:
             tailnet.cleanup(self.state)
             identity = self.state / "tailscale"
             if identity.exists():
+                if not tailnet.logout(self.state):
+                    print(
+                        "Warning: could not sign out of Tailscale. The device "
+                        "stays authorised until you remove it or its key expires.",
+                        file=sys.stderr,
+                    )
                 shutil.rmtree(identity)
                 print(
                     "Forgot Tailscale identity. Remove the device in the "

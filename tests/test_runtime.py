@@ -922,7 +922,10 @@ def test_dedicated_tailnet_policy(workspace: Any, tmp_path: Path, strict: bool):
         assert reuse.call_args.args[0]["mounts"] == []
 
 
-def test_reset_forgets_private_identity(workspace: Any):
+@pytest.mark.parametrize("signed_out", [True, False])
+def test_reset_forgets_private_identity(
+    workspace: Any, signed_out: bool, capsys: pytest.CaptureFixture[str]
+):
     from t3_pod import runtime
 
     folder = workspace.state / "tailscale"
@@ -933,6 +936,20 @@ def test_reset_forgets_private_identity(workspace: Any):
         provider_mounts(None, workspace.project, state)
     with pytest.raises(ValueError):
         provider_mounts(folder, workspace.project)
-    with patch.object(runtime, "podman"):
+
+    def logout(_: Path):
+        # The key is needed to sign out, so deletion must come after.
+        assert state.exists()
+        return signed_out
+
+    with (
+        patch.object(runtime, "podman"),
+        patch.object(runtime.tailnet, "logout", side_effect=logout) as called,
+    ):
         workspace.reset()
-    assert not folder.exists()
+        called.assert_called_once_with(workspace.state)
+        assert not folder.exists()
+        # Nothing to sign out of the second time.
+        workspace.reset()
+        called.assert_called_once()
+    assert ("could not sign out" in capsys.readouterr().err) != signed_out

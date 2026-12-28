@@ -186,6 +186,22 @@ def container(state: Path, grants: list[str]):
             print("Warning: could not confirm Tailscale removal.", file=sys.stderr)
 
 
+def logout(state: Path) -> bool:
+    """Try to expire the node key. The device stays in the admin console."""
+    print("Signing out of Tailscale...", flush=True)
+    try:
+        with container(state, []) as node:
+            subprocess.run(
+                ["podman", "exec", node.cid, *CLI, "logout"],
+                check=True,
+                timeout=30,
+                capture_output=True,
+            )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return True
+
+
 @contextlib.contextmanager
 def session(state: Path, name: str, grants: list[str]):
     # Catch startup failures only. Never swallow an error from the workspace.

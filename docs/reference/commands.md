@@ -28,7 +28,7 @@ The last four join the running session, or start one if there is none. See
 | `t3-pod list` | [List every pod](pod-names) by name: running or not, image, folders and GitHub grants |
 | `t3-pod verify` | [Check the isolation](../how-to/verify-workspace.md) of a running session |
 | `t3-pod stop` | End the session, even with terminals attached |
-| `t3-pod reset` | Remove the stopped container, saved launch options and local Tailscale identity. Keeps files, T3 threads and logins in provider profiles |
+| `t3-pod reset` | Remove the stopped container, saved launch options and local Tailscale identity, signing it out if possible. Keeps files, T3 threads and logins in provider profiles |
 | `t3-pod build` | [Build the dedicated image](../how-to/installation.md) on this host |
 | `t3-pod --version` | Show the installed version |
 

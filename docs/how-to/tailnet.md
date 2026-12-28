@@ -79,8 +79,12 @@ with the complete set of options you want. For example,
 image without a tailnet. The private identity stays in
 `~/.local/share/t3-pod/<key>/tailscale/` for later use.
 
-To sign out permanently, stop the session, remove the matching device
-in the Tailscale admin console and run `t3-pod reset` in the project folder.
-Reset deletes the local identity, saved options and kept container. It
-cannot remove the device from the tailnet or revoke T3 pairings. Revoke
-those separately on the remote T3 servers.
+To sign out permanently, stop the session, run `t3-pod reset` in the project
+folder and remove the matching device in the Tailscale admin console.
+Reset signs the device out, then deletes the local identity, saved options
+and kept container. If it cannot sign out, for example when offline, it
+warns you and deletes them anyway. The device then stays authorised until
+you remove it or its key expires.
+
+Reset cannot remove the device from the admin console or revoke T3 pairings.
+Revoke those separately on the remote T3 servers.

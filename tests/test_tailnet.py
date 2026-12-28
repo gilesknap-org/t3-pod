@@ -246,6 +246,21 @@ def test_lifetime(tmp_path: Path):
         assert "listen" not in command[-1]
 
 
+@pytest.mark.parametrize(
+    "error", [None, subprocess.CalledProcessError(1, "x"), OSError()]
+)
+def test_logout(tmp_path: Path, node: Tailnet, error: Exception | None):
+    with (
+        patch.object(tailnet, "container", return_value=nullcontext(node)) as start,
+        patch.object(subprocess, "run", side_effect=error) as run,
+    ):
+        assert tailnet.logout(tmp_path) == (error is None)
+        start.assert_called_once_with(tmp_path, [])
+        assert run.call_args.args[0] == ["podman", "exec", CID, *CLI, "logout"]
+        assert run.call_args.kwargs["check"]
+        assert run.call_args.kwargs["timeout"]
+
+
 @pytest.mark.parametrize("port", [443, 8444])
 def test_broker(tmp_path: Path, node: Tailnet, port: int):
     policy = proxy.Policy(None)
